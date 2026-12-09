@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SemTrack — Grading-Rule-Aware Academic Progress</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --blue: #2045e8;
+      --blue-dark: #1531a8;
+      --ink: #0f172a;
+      --muted: #475569;
+      --surface: #ffffff;
+      --lavender: #eef2ff;
+      --yellow: #fef3c7;
+      --yellow-strong: #fde68a;
+      --border: #e2e8f0;
+      --green: #0f766e;
+      --amber: #b45309;
+      --danger: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .topbar {
+      background: var(--blue);
+      color: #fff;
+      padding: 14px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.15rem;
+    }
+    .brand-badge {
+      background: #fff;
+      color: var(--blue);
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+    }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .save-pill {
+      background: rgba(255, 255, 255, 0.16);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+    .container {
+      flex: 1;
+      width: 100%;
+      max-width: 1120px;
+      margin: 24px auto;
+      padding: 0 20px 48px;
+    }
+    .page-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .eyebrow {
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 6px;
+    }
+    h1 { margin: 0; font-size: 1.75rem; }
+    h2 { margin: 0 0 12px; font-size: 1.2rem; }
+    .course-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .course-card {
+      cursor: pointer;
+      background: var(--lavender);
+      border: 2px solid transparent;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+      margin-bottom: 0;
+    }
+    .course-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 20px rgba(32, 69, 232, 0.1);
+    }
+    .course-card.active {
+      border-color: var(--blue);
+      box-shadow: 0 8px 22px rgba(32, 69, 232, 0.14);
+    }
+    .course-card.card-warn { background: var(--yellow); }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .course-code { font-weight: 700; color: var(--blue); }
+    .tag {
+      font-size: 0.76rem;
+      background: rgba(15, 23, 42, 0.08);
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .progress-track {
+      height: 7px;
+      background: rgba(15, 23, 42, 0.08);
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 10px 0 8px;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--blue);
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+    .metric-big {
+      font-size: 1.45rem;
+      font-weight: 800;
+      color: var(--blue);
+      margin: 6px 0 2px;
+    }
+    .metric-hero {
+      font-size: 1.95rem;
+      font-weight: 800;
+      color: var(--blue);
+      margin: 4px 0 8px;
+    }
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi-card { margin-bottom: 0; }
+    .kpi-card strong { font-size: 1.35rem; color: var(--blue); }
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 20px;
+    }
+    .stack-form { display: flex; flex-direction: column; gap: 12px; }
+    .inline-fields { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+    .inline-fields label { flex: 1; min-width: 105px; }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    input, select {
+      padding: 9px 11px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 0.94rem;
+      width: 100%;
+      background: #fff;
+    }
+    .btn {
+      padding: 10px 16px;
+      border-radius: 999px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    .btn-sm { padding: 6px 12px; font-size: 0.82rem; }
+    .btn-xs { padding: 5px 10px; font-size: 0.78rem; }
+    .btn-primary { background: var(--blue); color: #fff; }
+    .btn-primary:hover { background: var(--blue-dark); }
+    .btn-outline { background: #fff; color: var(--blue); border: 1px solid var(--blue); }
+    .btn-ghost { background: rgba(255, 255, 255, 0.18); color: #fff; }
+    .btn-danger-outline { background: #fff; color: var(--danger); border: 1px solid var(--danger); }
+    .btn-link {
+      background: none;
+      border: none;
+      color: var(--blue);
+      cursor: pointer;
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 0;
+    }
+    .btn-danger-text { color: var(--danger); }
+    .pill-yellow {
+      display: inline-block;
+      background: var(--yellow-strong);
+      color: var(--ink);
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 999px;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th {
+      text-align: left;
+      background: #0f172a;
+      color: #fff;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+    }
+    td { padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    .row-drop { background: var(--yellow); font-weight: 600; }
+    .edit-row { background: #f8fafc; }
+    .inline-grade { display: flex; align-items: center; gap: 6px; }
+    .inline-grade input { width: 76px; padding: 5px 8px; font-size: 0.85rem; }
+    .badge {
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .badge-keep { color: var(--green); background: #ccfbf1; }
+    .badge-drop { color: var(--amber); background: var(--yellow-strong); }
+    .badge-pending { color: var(--muted); background: #e2e8f0; }
+    .formula-banner {
+      background: #0f172a;
+      color: #fff;
+      padding: 14px 18px;
+      border-radius: 12px;
+      font-weight: 600;
+    }
+    .muted { color: var(--muted); font-size: 0.86rem; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 50;
+    }
+    .modal-backdrop[hidden] { display: none; }
+    .modal-card {
+      background: #fff;
+      border-radius: 16px;
+      padding: 24px;
+      width: 100%;
+      max-width: 460px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+    }
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      background: #0f172a;
+      color: #fff;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 0.88rem;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      pointer-events: none;
+      z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .site-footer {
+      border-top: 1px solid var(--border);
+      background: #fff;
+      color: var(--muted);
+      font-size: 0.82rem;
+      padding: 14px 28px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">ST</span>
+      <span>SemTrack</span>
+    </div>
+    <div class="nav-actions">
+      <span class="save-pill" id="saveStatus">✓ Auto-saved in browser</span>
+      <button type="button" class="btn btn-ghost btn-sm" id="newCourseBtn">+ New Course</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="resetDemoBtn">↻ Reset Demo</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="page-head">
+      <div>
+        <p class="eyebrow">SEMESTER OVERVIEW • CLICK ANY COURSE TO INSPECT</p>
+        <h1>Understand every mark. Plan every next step.</h1>
+      </div>
+    </section>
+
+    <section class="course-grid" id="courseCardsGrid"></section>
+
+    <section class="page-head" style="margin-top:8px;">
+      <div>
+        <p class="eyebrow">SELECTED COURSE WORKSPACE</p>
+        <h2 id="activeCourseTitle" style="font-size:1.45rem;margin:0;"></h2>
+      </div>
+      <button type="button" class="btn btn-danger-outline btn-sm" id="deleteCourseBtn">Delete Course</button>
+    </section>
+
+    <section class="kpi-strip" id="kpiStrip"></section>
+
+    <section class="two-col">
+      <div class="card">
+        <p class="eyebrow">ADD ASSESSMENT MARK</p>
+        <form id="addMarkForm" class="stack-form">
+          <div class="inline-fields">
+            <label>
+              Assessment Group
+              <select id="markGroupSelect" required></select>
+            </label>
+            <label>
+              Status
+              <select id="markStatusSelect">
+                <option value="graded">Graded</option>
+                <option value="pending">Pending / Upcoming</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            Title
+            <input type="text" id="markTitle" placeholder="Quiz 5" required />
+          </label>
+          <div class="inline-fields">
+            <label id="rawFieldWrap">
+              Raw Score
+              <input type="number" step="0.01" min="0" id="markRaw" placeholder="24" required />
+            </label>
+            <label>
+              Maximum Marks
+              <input type="number" step="0.01" min="0.01" id="markMax" placeholder="25" required />
+            </label>
+          </div>
+          <button type="submit" class="btn btn-primary">Save &amp; Recalculate</button>
+          <span class="muted" id="markFormError" style="color:#dc2626;"></span>
+        </form>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">TARGET PLANNER</p>
+        <p class="metric-hero" id="targetMetric">53.88 / 70</p>
+        <p class="muted" id="targetSubtext"></p>
+        <form id="targetForm" class="inline-fields" style="margin-top:10px;">
+          <label>
+            Target Score (/ 100)
+            <input type="number" id="targetInput" min="0" max="100" step="0.5" required />
+          </label>
+          <button type="submit" class="btn btn-outline" id="updateTargetBtn">Save Target</button>
+        </form>
+
+        <hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0;" />
+        <p class="eyebrow">WHAT-IF SIMULATOR</p>
+        <div class="inline-fields">
+          <label>Score <input type="number" id="simRaw" value="40" step="0.5" /></label>
+          <label>Max <input type="number" id="simMax" value="50" step="0.5" /></label>
+          <label>Weight <input type="number" id="simWeight" value="30" step="0.5" /></label>
+          <button type="button" class="btn btn-outline" id="simBtn">Simulate</button>
+        </div>
+        <p class="muted" id="simOutput"></p>
+      </div>
+    </section>
+
+    <div id="groupsContainer"></div>
+
+    <section class="two-col">
+      <div class="card">
+        <p class="eyebrow">WEIGHTED ASSESSMENT TREND (BLUE = KEEP, YELLOW = DROP)</p>
+        <canvas id="trendChart" height="145"></canvas>
+      </div>
+      <div class="card">
+        <p class="eyebrow">COURSE POINTS BREAKDOWN (OUT OF 100)</p>
+        <canvas id="breakdownChart" height="145"></canvas>
+      </div>
+    </section>
+
+    <section class="card">
+      <p class="eyebrow">ADD CUSTOM GRADING RULE / COMPONENT</p>
+      <form id="addGroupForm" class="inline-fields">
+        <label>Rule Name <input type="text" id="ruleName" placeholder="Assignments" required /></label>
+        <label>Weight / Item <input type="number" step="0.5" min="0.5" id="ruleWeight" placeholder="2.5" required /></label>
+        <label>Best-of-N (optional) <input type="number" min="1" id="ruleBestN" placeholder="e.g. 4" /></label>
+        <label>Total Weight <input type="number" step="0.5" min="0.5" id="ruleTotal" placeholder="10" required /></label>
+        <button type="submit" class="btn btn-outline">Add Rule</button>
+      </form>
+    </section>
+
+    <div class="formula-banner">
+      Formula: (score ÷ maximum) × assessment weight. Full precision is preserved until the final total.
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <span>SemTrack • DevHaven 3.0 (BYLD / IIIT Delhi)</span>
+    <span>Deterministic rules engine • Changes persist automatically in browser localStorage</span>
+  </footer>
+
+  <!-- New Course Modal -->
+  <div id="newCourseModal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="card-top">
+        <h2>Create Course &amp; Grading Policy</h2>
+        <button type="button" class="btn-link" id="closeModalBtn">✕</button>
+      </div>
+      <form id="newCourseForm" class="stack-form">
+        <div class="inline-fields">
+          <label>Course Code <input type="text" id="newCourseCode" placeholder="DSA" required /></label>
+          <label>Target (/ 100) <input type="number" id="newCourseTarget" value="80" min="0" max="100" step="0.5" required /></label>
+        </div>
+        <label>Course Name <input type="text" id="newCourseName" placeholder="Data Structures & Algorithms" required /></label>
+        <label>
+          Rule Preset
+          <select id="newCoursePreset">
+            <option value="iiitd_standard">IIITD Standard (Best 3 Quizzes × 5, Midsem 15, Endsem 70)</option>
+            <option value="labs_heavy">Lab-Heavy (Best 4 Labs × 5, Midsem 30, Endsem 50)</option>
+            <option value="custom">Single Open Component (100 pts)</option>
+          </select>
+        </label>
+        <button type="submit" class="btn btn-primary">Create Course</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast">Saved!</div>
+
+  <script>
+    const STORAGE_KEY = "semtrack_state_v1";
+
+    function createDefaultState() {
+      return {
+        nextId: 100,
+        activeCourseId: 1,
+        courses: [
+          {
+            id: 1,
+            code: "HCI",
+            name: "Human-Computer Interaction",
+            totalMax: 100,
+            targetTotal: 80,
+            dueNote: "",
+            groups: [
+              {
+                id: 11,
+                name: "Quizzes",
+                weightPerItem: 5,
+                bestOfN: 3,
+                totalWeight: 15,
+                items: [
+                  { id: 101, title: "Quiz 1", rawScore: 27.5, maxScore: 31, status: "graded" },
+                  { id: 102, title: "Quiz 2", rawScore: 25, maxScore: 31, status: "graded" },
+                  { id: 103, title: "Quiz 3", rawScore: 20, maxScore: 34, status: "graded" },
+                  { id: 104, title: "Quiz 4", rawScore: 22, maxScore: 26, status: "graded" }
+                ]
+              },
+              {
+                id: 12,
+                name: "Midsem",
+                weightPerItem: 15,
+                bestOfN: null,
+                totalWeight: 15,
+                items: [
+                  { id: 105, title: "Midsem Exam", rawScore: 26.84, maxScore: 30, status: "graded" }
+                ]
+              },
+              {
+                id: 13,
+                name: "Endsem & Project",
+                weightPerItem: 70,
+                bestOfN: null,
+                totalWeight: 70,
+                items: [
+                  { id: 106, title: "Final Project + Endsem", rawScore: null, maxScore: 100, status: "pending" }
+                ]
+              }
+            ]
+          },
+          {
+            id: 2,
+            code: "IP",
+            name: "Introduction to Programming",
+            totalMax: 100,
+            targetTotal: 85,
+            dueNote: "2 pending",
+            groups: [
+              {
+                id: 21,
+                name: "Lab Assessments",
+                weightPerItem: 10,
+                bestOfN: 2,
+                totalWeight: 20,
+                items: [
+                  { id: 201, title: "Lab 1", rawScore: 18, maxScore: 20, status: "graded" },
+                  { id: 202, title: "Lab 2", rawScore: null, maxScore: 20, status: "pending" },
+                  { id: 203, title: "Lab 3", rawScore: null, maxScore: 20, status: "pending" }
+                ]
+              }
+            ]
+          },
+          {
+            id: 3,
+            code: "DC",
+            name: "Digital Circuits",
+            totalMax: 100,
+            targetTotal: 80,
+            dueNote: "Lab due Friday",
+            groups: [
+              {
+                id: 31,
+                name: "Quizzes",
+                weightPerItem: 5,
+                bestOfN: 3,
+                totalWeight: 15,
+                items: [
+                  { id: 301, title: "Quiz 1", rawScore: 17, maxScore: 20, status: "graded" },
+                  { id: 302, title: "Quiz 2", rawScore: null, maxScore: 20, status: "pending" }
+                ]
+              },
+              {
+                id: 32,
+                name: "Labs",
+                weightPerItem: 15,
+                bestOfN: null,
+                totalWeight: 15,
+                items: [
+                  { id: 303, title: "Lab Evaluation", rawScore: null, maxScore: 25, status: "pending" }
+                ]
+              }
+            ]
+          }
+        ]
+      };
+    }
+
+    function loadState() {
+      const sources = [];
+      try {
+        sources.push(localStorage.getItem(STORAGE_KEY));
+      } catch {}
+      if (window.name && window.name.startsWith("SEMTRACK:")) {
+        sources.push(window.name.slice("SEMTRACK:".length));
+      }
+      for (const raw of sources) {
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.courses) && parsed.courses.length > 0) {
+            return parsed;
+          }
+        } catch {}
+      }
+      return createDefaultState();
+    }
+
+    let state = loadState();
+    let trendChartInstance = null;
+    let breakdownChartInstance = null;
+
+    function persistState(message = "Saved!") {
+      const serialized = JSON.stringify(state);
+      try {
+        localStorage.setItem(STORAGE_KEY, serialized);
+      } catch {}
+      try {
+        window.name = "SEMTRACK:" + serialized;
+      } catch {}
+      const status = document.getElementById("saveStatus");
+      status.textContent = "✓ Saved " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const toast = document.getElementById("toast");
+      toast.textContent = message;
+      toast.classList.add("show");
+      setTimeout(() => toast.classList.remove("show"), 1800);
+    }
+
+    function escapeHtml(val) {
+      return String(val)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function evaluateCourse(course) {
+      let earnedExact = 0;
+      let assessedWeight = 0;
+      let pendingCount = 0;
+
+      const evaluatedGroups = course.groups.map((group) => {
+        const graded = [];
+        const pending = [];
+
+        group.items.forEach((item, order) => {
+          if (item.status === "pending" || item.rawScore === null || item.rawScore === undefined) {
+            pending.push({
+              ...item,
+              order,
+              weighted: null,
+              decision: "PENDING",
+              formula: `Pending (max ${item.maxScore}, weight ${group.weightPerItem})`
+            });
+            pendingCount += 1;
+          } else {
+            const weighted = (item.rawScore / item.maxScore) * group.weightPerItem;
+            graded.push({
+              ...item,
+              order,
+              weighted,
+              decision: "KEEP",
+              formula: `(${item.rawScore} ÷ ${item.maxScore}) × ${group.weightPerItem} = ${weighted.toFixed(4)}`
+            });
+          }
+        });
+
+        const ranked = [...graded].sort((a, b) => (b.weighted - a.weighted) || (a.order - b.order));
+        const keepLimit = group.bestOfN ? Number(group.bestOfN) : ranked.length;
+        let groupEarnedExact = 0;
+
+        ranked.forEach((entry, idx) => {
+          if (idx < keepLimit) {
+            entry.decision = "KEEP";
+            groupEarnedExact += entry.weighted;
+          } else {
+            entry.decision = "DROP";
+          }
+        });
+
+        const allItems = [...graded, ...pending].sort((a, b) => a.order - b.order);
+        const countedSlots = group.bestOfN ? Math.min(graded.length, keepLimit) : graded.length;
+        const groupAssessed = Math.min(group.totalWeight, countedSlots * group.weightPerItem);
+
+        earnedExact += groupEarnedExact;
+        assessedWeight += groupAssessed;
+
+        return {
+          ...group,
+          earnedExact: groupEarnedExact,
+          earned: Number(groupEarnedExact.toFixed(2)),
+          assessedWeight: Number(groupAssessed.toFixed(2)),
+          items: allItems
+        };
+      });
+
+      const remainingWeight = Math.max(0, course.totalMax - assessedWeight);
+      const neededExact = course.targetTotal - earnedExact;
+      const pace = assessedWeight > 0 ? (earnedExact / assessedWeight) * 100 : 0;
+
+      return {
+        course,
+        earnedExact,
+        earnedTotal: Number(earnedExact.toFixed(2)),
+        assessedWeight: Number(assessedWeight.toFixed(2)),
+        remainingWeight: Number(remainingWeight.toFixed(2)),
+        maxPossible: Number((earnedExact + remainingWeight).toFixed(2)),
+        pace: Number(pace.toFixed(1)),
+        lostInAssessed: Number(Math.max(0, assessedWeight - earnedExact).toFixed(2)),
+        neededForTarget: Number(Math.max(0, neededExact).toFixed(2)),
+        targetReachable: neededExact <= remainingWeight + 1e-9,
+        pendingCount,
+        groups: evaluatedGroups
+      };
+    }
+
+    function getActiveCourse() {
+      let found = state.courses.find((c) => c.id === state.activeCourseId);
+      if (!found) {
+        found = state.courses[0];
+        state.activeCourseId = found ? found.id : null;
+      }
+      return found;
+    }
+
+    function renderAll() {
+      const activeCourse = getActiveCourse();
+      if (!activeCourse) return;
+
+      const grid = document.getElementById("courseCardsGrid");
+      grid.innerHTML = "";
+      state.courses.forEach((course) => {
+        const s = evaluateCourse(course);
+        const card = document.createElement("div");
+        const isWarn = course.dueNote && course.dueNote.toLowerCase().includes("due");
+        card.className = `card course-card ${isWarn ? "card-warn" : ""} ${course.id === activeCourse.id ? "active" : ""}`;
+        card.innerHTML = `
+          <div class="card-top">
+            <span class="course-code">${escapeHtml(course.code)}</span>
+            <span class="tag">${s.pendingCount} pending</span>
+          </div>
+          <h3 style="margin:0 0 4px;">${escapeHtml(course.name)}</h3>
+          <p class="metric-big">${s.assessedWeight > 0 ? `${s.earnedTotal.toFixed(2)} / ${s.assessedWeight}` : "No graded marks"}</p>
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${Math.min(100, s.pace)}%"></div>
+          </div>
+          <p class="muted" style="margin:0;">${course.dueNote ? `${escapeHtml(course.dueNote)} • ` : ""}Target: ${course.targetTotal} / ${course.totalMax}</p>
+        `;
+        card.addEventListener("click", () => {
+          state.activeCourseId = course.id;
+          persistState(`Switched to ${course.code}`);
+          renderAll();
+        });
+        grid.appendChild(card);
+      });
+
+      const summary = evaluateCourse(activeCourse);
+      document.getElementById("activeCourseTitle").textContent = `${activeCourse.code} — ${activeCourse.name}`;
+      document.getElementById("kpiStrip").innerHTML = `
+        <div class="card kpi-card"><p class="eyebrow">EARNED SO FAR</p><strong>${summary.earnedTotal.toFixed(2)} / ${summary.assessedWeight}</strong></div>
+        <div class="card kpi-card"><p class="eyebrow">CURRENT PACE</p><strong>${summary.pace}%</strong></div>
+        <div class="card kpi-card"><p class="eyebrow">MAX POSSIBLE</p><strong>${summary.maxPossible.toFixed(2)} / ${activeCourse.totalMax}</strong></div>
+        <div class="card kpi-card"><p class="eyebrow">NEEDED FOR ${activeCourse.targetTotal}</p><strong>${summary.neededForTarget.toFixed(2)} / ${summary.remainingWeight}</strong></div>
+      `;
+
+      document.getElementById("targetMetric").textContent = `${summary.neededForTarget.toFixed(2)} / ${summary.remainingWeight}`;
+      document.getElementById("targetInput").value = activeCourse.targetTotal;
+      document.getElementById("targetSubtext").innerHTML = summary.targetReachable
+        ? `Needed to reach ${activeCourse.targetTotal} / ${activeCourse.totalMax}`
+        : `Needed to reach ${activeCourse.targetTotal} / ${activeCourse.totalMax} — <strong style="color:#dc2626;">Target unreachable with remaining weight</strong>`;
+
+      const groupSelect = document.getElementById("markGroupSelect");
+      groupSelect.innerHTML = "";
+      activeCourse.groups.forEach((g) => {
+        const opt = document.createElement("option");
+        opt.value = g.id;
+        opt.textContent = `${g.name} (weight ${g.weightPerItem}${g.bestOfN ? `, Best ${g.bestOfN}` : ""})`;
+        groupSelect.appendChild(opt);
+      });
+
+      const groupsContainer = document.getElementById("groupsContainer");
+      groupsContainer.innerHTML = "";
+      summary.groups.forEach((g) => {
+        const sec = document.createElement("section");
+        sec.className = "card";
+        const ruleText = g.bestOfN
+          ? `${activeCourse.code} RULE: BEST ${g.bestOfN} ${g.name.toUpperCase()} × ${g.weightPerItem} PTS`
+          : `${activeCourse.code} RULE: ${g.name.toUpperCase()} (${g.totalWeight} PTS)`;
+
+        let rowsHtml = "";
+        if (g.items.length === 0) {
+          rowsHtml = `<tr><td colspan="6" class="muted">No assessments yet in ${escapeHtml(g.name)}. Add one above!</td></tr>`;
+        } else {
+          g.items.forEach((item) => {
+            const rawCell = item.rawScore !== null && item.rawScore !== undefined
+              ? `${item.rawScore} / ${item.maxScore}`
+              : `<div class="inline-grade">
+                   <input type="number" step="0.01" min="0" max="${item.maxScore}" placeholder="Score" id="gradeRaw_${item.id}" />
+                   <span>/</span>
+                   <input type="number" step="0.01" min="0.01" value="${item.maxScore}" id="gradeMax_${item.id}" />
+                   <button type="button" class="btn btn-primary btn-xs" onclick="saveInlineScore(${g.id}, ${item.id}, 'gradeRaw_${item.id}', 'gradeMax_${item.id}')">Grade</button>
+                 </div>`;
+
+            rowsHtml += `
+              <tr class="${item.decision === "DROP" ? "row-drop" : ""}">
+                <td>${escapeHtml(item.title)}</td>
+                <td>${rawCell}</td>
+                <td>${item.weighted !== null ? item.weighted.toFixed(2) : "—"}</td>
+                <td><span class="badge badge-${item.decision.toLowerCase()}">${item.decision}</span></td>
+                <td class="muted">${escapeHtml(item.formula)}</td>
+                <td>
+                  ${item.rawScore !== null && item.rawScore !== undefined ? `<button type="button" class="btn-link" onclick="toggleEdit(${item.id})" style="margin-right:10px;">Edit</button>` : ""}
+                  <button type="button" class="btn-link btn-danger-text" onclick="deleteItem(${g.id}, ${item.id})">Remove</button>
+                </td>
+              </tr>
+              ${item.rawScore !== null && item.rawScore !== undefined ? `
+              <tr id="editRow_${item.id}" class="edit-row" hidden>
+                <td colspan="6">
+                  <div class="inline-grade">
+                    <span>Edit <strong>${escapeHtml(item.title)}</strong>:</span>
+                    <input type="text" value="${escapeHtml(item.title)}" id="editTitle_${item.id}" style="width:140px;" />
+                    <input type="number" step="0.01" min="0" value="${item.rawScore}" id="editRaw_${item.id}" />
+                    <span>/</span>
+                    <input type="number" step="0.01" min="0.01" value="${item.maxScore}" id="editMax_${item.id}" />
+                    <button type="button" class="btn btn-primary btn-xs" onclick="saveInlineScore(${g.id}, ${item.id}, 'editRaw_${item.id}', 'editMax_${item.id}', 'editTitle_${item.id}')">Save</button>
+                  </div>
+                </td>
+              </tr>` : ""}
+            `;
+          });
+        }
+
+        sec.innerHTML = `
+          <div class="card-top">
+            <span class="pill-yellow">${escapeHtml(ruleText)}</span>
+            <strong>${g.earned.toFixed(2)} / ${g.assessedWeight}</strong>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Assessment</th>
+                  <th>Raw marks</th>
+                  <th>Weighted / ${g.weightPerItem}</th>
+                  <th>Decision</th>
+                  <th>Formula trail</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        `;
+        groupsContainer.appendChild(sec);
+      });
+
+      renderCharts(summary);
+    }
+
+    function renderCharts(summary) {
+      if (typeof Chart === "undefined") return;
+      const targetGroup = summary.groups.find((g) => g.items.some((i) => i.weighted !== null)) || summary.groups[0];
+      const graded = targetGroup ? targetGroup.items.filter((i) => i.weighted !== null) : [];
+
+      if (trendChartInstance) trendChartInstance.destroy();
+      trendChartInstance = new Chart(document.getElementById("trendChart"), {
+        type: "bar",
+        data: {
+          labels: graded.map((i) => i.title),
+          datasets: [{
+            label: `Weighted / ${targetGroup ? targetGroup.weightPerItem : 5}`,
+            data: graded.map((i) => Number(i.weighted.toFixed(2))),
+            backgroundColor: graded.map((i) => i.decision === "DROP" ? "#fde047" : "#2045e8"),
+            borderRadius: 6
+          }]
+        },
+        options: {
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, suggestedMax: targetGroup ? targetGroup.weightPerItem : 5 } }
+        }
+      });
+
+      if (breakdownChartInstance) breakdownChartInstance.destroy();
+      breakdownChartInstance = new Chart(document.getElementById("breakdownChart"), {
+        type: "doughnut",
+        data: {
+          labels: ["Earned", "Dropped / Missed in Assessed", "Remaining Weight"],
+          datasets: [{
+            data: [summary.earnedTotal, summary.lostInAssessed, summary.remainingWeight],
+            backgroundColor: ["#2045e8", "#fde047", "#e2e8f0"],
+            borderWidth: 0
+          }]
+        },
+        options: {
+          cutout: "64%",
+          plugins: { legend: { position: "bottom" } }
+        }
+      });
+    }
+
+    window.toggleEdit = function (itemId) {
+      const row = document.getElementById(`editRow_${itemId}`);
+      if (row) row.hidden = !row.hidden;
+    };
+
+    window.saveInlineScore = function (groupId, itemId, rawId, maxId, titleId = null) {
+      const course = getActiveCourse();
+      const group = course.groups.find((g) => g.id === groupId);
+      const item = group && group.items.find((i) => i.id === itemId);
+      if (!item) return;
+
+      const raw = parseFloat(document.getElementById(rawId).value);
+      const max = parseFloat(document.getElementById(maxId).value);
+      if (isNaN(raw) || isNaN(max) || max <= 0 || raw < 0 || raw > max) {
+        alert("Score must be between 0 and maximum marks (max > 0).");
+        return;
+      }
+      if (titleId) {
+        const nextTitle = document.getElementById(titleId).value.trim();
+        if (nextTitle) item.title = nextTitle;
+      }
+      item.rawScore = raw;
+      item.maxScore = max;
+      item.status = "graded";
+      persistState(`Updated ${item.title} (${raw}/${max})`);
+      renderAll();
+    };
+
+    window.deleteItem = function (groupId, itemId) {
+      const course = getActiveCourse();
+      const group = course.groups.find((g) => g.id === groupId);
+      if (!group) return;
+      group.items = group.items.filter((i) => i.id !== itemId);
+      persistState("Removed assessment");
+      renderAll();
+    };
+
+    document.getElementById("markStatusSelect").addEventListener("change", (e) => {
+      const isPending = e.target.value === "pending";
+      document.getElementById("rawFieldWrap").hidden = isPending;
+      document.getElementById("markRaw").required = !isPending;
+    });
+
+    document.getElementById("addMarkForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const course = getActiveCourse();
+      const groupId = Number(document.getElementById("markGroupSelect").value);
+      const status = document.getElementById("markStatusSelect").value;
+      const title = document.getElementById("markTitle").value.trim();
+      const max = parseFloat(document.getElementById("markMax").value);
+      const raw = status === "pending" ? null : parseFloat(document.getElementById("markRaw").value);
+      const errEl = document.getElementById("markFormError");
+
+      if (!title || isNaN(max) || max <= 0 || (status === "graded" && (isNaN(raw) || raw < 0 || raw > max))) {
+        errEl.textContent = "Enter a valid title and 0 ≤ score ≤ maximum marks.";
+        return;
+      }
+      errEl.textContent = "";
+      const group = course.groups.find((g) => g.id === groupId);
+      state.nextId += 1;
+      group.items.push({ id: state.nextId, title, rawScore: raw, maxScore: max, status });
+      e.target.reset();
+      document.getElementById("rawFieldWrap").hidden = false;
+      document.getElementById("markRaw").required = true;
+      persistState(`Added ${title}`);
+      renderAll();
+    });
+
+    document.getElementById("targetForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const course = getActiveCourse();
+      const val = parseFloat(document.getElementById("targetInput").value);
+      if (isNaN(val) || val < 0 || val > 100) {
+        alert("Target must be between 0 and 100.");
+        return;
+      }
+      course.targetTotal = val;
+      persistState(`Target saved (${val} / 100)`);
+      renderAll();
+    });
+
+    document.getElementById("simBtn").addEventListener("click", () => {
+      const summary = evaluateCourse(getActiveCourse());
+      const raw = parseFloat(document.getElementById("simRaw").value);
+      const max = parseFloat(document.getElementById("simMax").value);
+      const weight = parseFloat(document.getElementById("simWeight").value);
+      const out = document.getElementById("simOutput");
+      if (isNaN(raw) || isNaN(max) || isNaN(weight) || max <= 0 || raw < 0 || raw > max) {
+        out.textContent = "Invalid simulation numbers.";
+        return;
+      }
+      const gain = (raw / max) * weight;
+      const projected = summary.earnedExact + gain;
+      const remAfter = Math.max(0, summary.remainingWeight - weight);
+      const needAfter = Math.max(0, summary.course.targetTotal - projected);
+      out.textContent = `+${gain.toFixed(2)} pts → Projected: ${projected.toFixed(2)}. Need ${needAfter.toFixed(2)} / ${remAfter} remaining.`;
+    });
+
+    document.getElementById("addGroupForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const course = getActiveCourse();
+      const name = document.getElementById("ruleName").value.trim();
+      const weightPerItem = parseFloat(document.getElementById("ruleWeight").value);
+      const bestRaw = document.getElementById("ruleBestN").value;
+      const bestOfN = bestRaw ? parseInt(bestRaw, 10) : null;
+      const totalWeight = parseFloat(document.getElementById("ruleTotal").value);
+      if (!name || isNaN(weightPerItem) || weightPerItem <= 0 || isNaN(totalWeight) || totalWeight <= 0) return;
+
+      state.nextId += 1;
+      course.groups.push({ id: state.nextId, name, weightPerItem, bestOfN, totalWeight, items: [] });
+      e.target.reset();
+      persistState(`Added rule: ${name}`);
+      renderAll();
+    });
+
+    document.getElementById("newCourseBtn").addEventListener("click", () => {
+      document.getElementById("newCourseModal").hidden = false;
+    });
+    document.getElementById("closeModalBtn").addEventListener("click", () => {
+      document.getElementById("newCourseModal").hidden = true;
+    });
+    document.getElementById("newCourseForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const code = document.getElementById("newCourseCode").value.trim().toUpperCase();
+      const name = document.getElementById("newCourseName").value.trim();
+      const targetTotal = parseFloat(document.getElementById("newCourseTarget").value) || 80;
+      const preset = document.getElementById("newCoursePreset").value;
+
+      state.nextId += 1;
+      const newId = state.nextId;
+      let groups;
+      if (preset === "iiitd_standard") {
+        groups = [
+          { id: ++state.nextId, name: "Quizzes", weightPerItem: 5, bestOfN: 3, totalWeight: 15, items: [] },
+          { id: ++state.nextId, name: "Midsem", weightPerItem: 15, bestOfN: null, totalWeight: 15, items: [] },
+          { id: ++state.nextId, name: "Endsem & Project", weightPerItem: 70, bestOfN: null, totalWeight: 70, items: [] }
+        ];
+      } else if (preset === "labs_heavy") {
+        groups = [
+          { id: ++state.nextId, name: "Labs", weightPerItem: 5, bestOfN: 4, totalWeight: 20, items: [] },
+          { id: ++state.nextId, name: "Midsem", weightPerItem: 30, bestOfN: null, totalWeight: 30, items: [] },
+          { id: ++state.nextId, name: "Endsem", weightPerItem: 50, bestOfN: null, totalWeight: 50, items: [] }
+        ];
+      } else {
+        groups = [{ id: ++state.nextId, name: "Assessments", weightPerItem: 10, bestOfN: null, totalWeight: 100, items: [] }];
+      }
+
+      state.courses.push({ id: newId, code, name, totalMax: 100, targetTotal, dueNote: "", groups });
+      state.activeCourseId = newId;
+      e.target.reset();
+      document.getElementById("newCourseModal").hidden = true;
+      persistState(`Created course ${code}`);
+      renderAll();
+    });
+
+    document.getElementById("deleteCourseBtn").addEventListener("click", () => {
+      if (state.courses.length <= 1) {
+        alert("Keep at least one course on the dashboard.");
+        return;
+      }
+      const course = getActiveCourse();
+      if (!confirm(`Delete ${course.code}?`)) return;
+      state.courses = state.courses.filter((c) => c.id !== course.id);
+      state.activeCourseId = state.courses[0].id;
+      persistState(`Deleted ${course.code}`);
+      renderAll();
+    });
+
+    document.getElementById("resetDemoBtn").addEventListener("click", () => {
+      state = createDefaultState();
+      persistState("Demo reset to Slide 3 & 4 data");
+      renderAll();
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>
