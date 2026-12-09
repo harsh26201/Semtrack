@@ -1,2 +1,6 @@
 flask>=3.1.0
 pytest>=9.0.0
+# PostgreSQL driver for the shared production database (DATABASE_URL=postgresql://...)
+psycopg[binary]>=3.2
+# Production WSGI server (Linux/macOS hosts; not used for local development on Windows)
+gunicorn>=23.0; platform_system != "Windows"

@@ -25,7 +25,7 @@
           </div>
           <div>
             <h1 class="brand-title">SemTrack</h1>
-            <p class="brand-subtitle">Academic Progress &amp; Grading Policy Portal</p>
+            <p class="brand-subtitle">Your courses, marks and targets, on every device</p>
           </div>
         </div>
       </header>
@@ -37,12 +37,12 @@
 
       <form id="login-form" class="auth-form">
         <label>
-          <span>Institutional Email</span>
-          <input type="email" name="email" placeholder="student@iiitd.ac.in" required />
+          <span>Email</span>
+          <input type="email" name="email" placeholder="you@example.com" autocomplete="username" required />
         </label>
         <label>
           <span>Password</span>
-          <input type="password" name="password" placeholder="Enter your password" required />
+          <input type="password" name="password" placeholder="Enter your password" autocomplete="current-password" required />
         </label>
         <p id="login-error" class="form-error hidden"></p>
         <button type="submit" class="btn btn-primary btn-full">Sign In</button>
@@ -51,32 +51,23 @@
       <form id="register-form" class="auth-form hidden">
         <label>
           <span>Full Name</span>
-          <input type="text" name="full_name" placeholder="Riya Verma" required />
-        </label>
-        <div class="form-row-2">
-          <label>
-            <span>Roll Number</span>
-            <input type="text" name="roll_number" placeholder="2026095" />
-          </label>
-          <label>
-            <span>Program</span>
-            <input type="text" name="program" value="B.Tech CSE · Sem 1" />
-          </label>
-        </div>
-        <label>
-          <span>Institutional Email</span>
-          <input type="email" name="email" placeholder="riya26095@iiitd.ac.in" required />
+          <input type="text" name="full_name" placeholder="Riya Verma" autocomplete="name" required maxlength="120" />
         </label>
         <label>
-          <span>Password (minimum 4 characters)</span>
-          <input type="password" name="password" placeholder="Create password" required minlength="4" />
+          <span>Email</span>
+          <input type="email" name="email" placeholder="you@example.com" autocomplete="username" required />
         </label>
+        <label>
+          <span>Password (at least 8 characters)</span>
+          <input type="password" name="password" placeholder="Create password" autocomplete="new-password" required minlength="8" />
+        </label>
+        <p class="form-hint">You'll pick your college and semester next.</p>
         <p id="register-error" class="form-error hidden"></p>
         <button type="submit" class="btn btn-primary btn-full">Create Account</button>
       </form>
 
-      <section class="sample-section">
-        <p class="sample-label">Sample Student Records</p>
+      <section id="sample-section" class="sample-section hidden">
+        <p class="sample-label">Sample accounts (synthetic data)</p>
         <div id="demo-accounts-list" class="sample-list"></div>
       </section>
     </main>
@@ -102,8 +93,10 @@
         </div>
 
         <nav class="topbar-actions" aria-label="Workspace actions">
+          <button type="button" id="btn-profile" class="btn btn-ghost">Profile</button>
           <button type="button" id="btn-privacy" class="btn btn-ghost">Privacy</button>
           <button type="button" id="btn-reset-demo" class="btn btn-ghost hidden">Reset Sample</button>
+          <button type="button" id="btn-import-courses" class="btn btn-outline hidden">Import Courses</button>
           <button type="button" id="btn-add-course" class="btn btn-outline">Add Course</button>
           <button type="button" id="btn-add-marks" class="btn btn-primary">Add Marks</button>
           <button type="button" id="btn-logout" class="btn btn-ghost">Sign Out</button>
@@ -115,8 +108,11 @@
       <!-- Overview Header & KPIs -->
       <section class="overview-bar">
         <div>
-          <h2 class="section-title">Enrolled Courses</h2>
-          <p class="muted-text">Select a course to review grading rules, assessment weights, and target progress.</p>
+          <div class="semester-heading">
+            <h2 class="section-title" id="semester-title">Courses</h2>
+            <select id="semester-select" aria-label="Choose semester"></select>
+          </div>
+          <p class="muted-text" id="semester-caption">Select a course to review grading rules, assessment weights, and target progress.</p>
         </div>
         <div class="summary-kpis" id="summary-kpis"></div>
       </section>
@@ -128,12 +124,26 @@
 
       <!-- Empty State -->
       <section id="empty-courses-state" class="empty-state hidden">
-        <h3>No courses configured</h3>
-        <p>Add a course from an institutional template or define custom grading components.</p>
-        <button type="button" id="btn-empty-add-course" class="btn btn-primary">Add Course</button>
+        <h3 id="empty-title">No courses in this semester yet</h3>
+        <p id="empty-text">Import courses from your college's course directory, or add one manually.</p>
+        <div class="empty-actions">
+          <button type="button" id="btn-empty-import" class="btn btn-primary hidden">Import Courses</button>
+          <button type="button" id="btn-empty-add-course" class="btn btn-outline">Add Course Manually</button>
+        </div>
       </section>
 
       <!-- Selected Course Detail Workspace -->
+      <section id="course-setup" class="card setup-card hidden">
+        <span class="eyebrow">Grading policy needed</span>
+        <h3 id="setup-course-title">Course</h3>
+        <p id="setup-course-meta" class="muted-text"></p>
+        <p>SemTrack never guesses weightages. Enter the assessment components and weights from your course outline, or use a matching template.</p>
+        <div class="empty-actions">
+          <button type="button" id="btn-setup-policy" class="btn btn-primary">Set Up Grading</button>
+          <button type="button" id="btn-setup-delete" class="btn btn-danger-ghost">Remove Course</button>
+        </div>
+      </section>
+
       <section id="course-workspace" class="workspace-grid hidden">
         <div class="dashboard-duo">
           <!-- Target Planner -->
@@ -190,6 +200,18 @@
           </article>
         </div>
 
+        <!-- Historical comparison (owner-entered past grade slabs) -->
+        <article class="card" id="comparison-card">
+          <div class="card-header-row">
+            <div>
+              <span class="eyebrow">Historical Comparison</span>
+              <h3 id="cmp-title">Compare with a past cohort</h3>
+            </div>
+            <button type="button" id="btn-edit-distribution" class="btn btn-sm btn-outline">Add Grade Slabs</button>
+          </div>
+          <div id="cmp-body"></div>
+        </article>
+
         <!-- Workspace View Switcher -->
         <div class="workspace-tabs-bar">
           <div class="workspace-tabs" role="tablist">
@@ -198,6 +220,7 @@
           </div>
           <div class="workspace-meta-actions">
             <button type="button" id="btn-toggle-trail" class="btn btn-sm btn-outline">Show Calculation Trail</button>
+            <button type="button" id="btn-move-course" class="btn btn-sm btn-outline">Move</button>
             <button type="button" id="btn-delete-course" class="btn btn-sm btn-danger-ghost">Remove Course</button>
           </div>
         </div>
@@ -318,7 +341,7 @@
   <div id="modal-course" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card modal-card-lg">
       <div class="modal-header">
-        <h3>Add Course &amp; Grading Policy</h3>
+        <h3 id="modal-course-title">Add Course &amp; Grading Policy</h3>
         <button type="button" class="modal-close" data-close-modal="modal-course" aria-label="Close">&times;</button>
       </div>
 
@@ -329,7 +352,7 @@
 
       <form id="template-course-form" class="modal-form">
         <div id="templates-grid" class="templates-grid"></div>
-        <div class="form-row-2">
+        <div class="form-row-2" id="tpl-overrides">
           <label>
             <span>Course Name (optional override)</span>
             <input type="text" id="tpl-name" placeholder="Use template name" />
@@ -347,7 +370,7 @@
       </form>
 
       <form id="custom-course-form" class="modal-form hidden">
-        <div class="form-row-3">
+        <div class="form-row-3" id="custom-course-fields">
           <label>
             <span>Course Code</span>
             <input type="text" id="custom-code" placeholder="CSE201" required />
@@ -387,8 +410,8 @@
       </div>
       <div class="modal-form">
         <div class="privacy-callout">
-          <strong>Student-Scoped Deterministic Evaluation</strong>
-          <p>Assessment scores are stored locally and isolated to your account. All weighted calculations use deterministic policy rules.</p>
+          <strong>Your records are private to your account</strong>
+          <p>Courses, marks, your roll number and any grade slabs you enter are stored in SemTrack's database and returned only to you when you are signed in. Calculations follow fixed grading rules; nothing is generated by AI.</p>
         </div>
         <label class="toggle-row">
           <input type="checkbox" id="pref-share-templates" />
@@ -404,6 +427,7 @@
             <span class="muted-text">Opt-in access for authorized academic advising workflows.</span>
           </div>
         </label>
+        <p class="form-hint">These two preferences are saved, but no template-sharing or advisor feature exists yet, so nothing is shared.</p>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="modal-privacy">Close</button>
           <button type="button" id="btn-save-privacy" class="btn btn-primary">Save Preferences</button>
@@ -412,7 +436,112 @@
     </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <!-- MODAL: PROFILE, COLLEGE & SEMESTER (also used for onboarding) -->
+  <div id="modal-profile" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="profile-title">Your academic profile</h3>
+        <button type="button" class="modal-close" id="profile-close" data-close-modal="modal-profile" aria-label="Close">&times;</button>
+      </div>
+      <form id="profile-form" class="modal-form">
+        <p id="profile-intro" class="muted-text hidden">Tell SemTrack where and what you're studying so it can suggest your courses. You can change this any time.</p>
+        <label>
+          <span>College / institution</span>
+          <select id="profile-institution" required></select>
+        </label>
+        <label id="profile-other-wrap" class="hidden">
+          <span>Institution name</span>
+          <input type="text" id="profile-other-name" maxlength="150" placeholder="Your college's name" />
+        </label>
+        <p id="profile-institution-note" class="form-hint"></p>
+        <div class="form-row-2">
+          <label>
+            <span>Current semester</span>
+            <select id="profile-semester" required></select>
+          </label>
+          <label>
+            <span>Admission year (batch)</span>
+            <input type="number" id="profile-batch" min="1990" max="2100" placeholder="2025" />
+          </label>
+        </div>
+        <div class="form-row-2">
+          <label>
+            <span>Roll number (optional)</span>
+            <input type="text" id="profile-roll" maxlength="30" placeholder="2025123" />
+          </label>
+          <label>
+            <span>Programme / branch (optional)</span>
+            <input type="text" id="profile-program" maxlength="120" placeholder="B.Tech CSE" />
+          </label>
+        </div>
+        <p class="form-hint">Your roll number is private to your account. It is not used to sign in and SemTrack does not verify it with your institution. The admission year turns a semester number into a term like "Monsoon 2025".</p>
+        <p id="profile-semester-note" class="form-hint hidden">Changing your semester keeps every earlier course and mark. Use the semester menu on the dashboard to see them.</p>
+        <p id="profile-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="profile-cancel" data-close-modal="modal-profile">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="profile-submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: IMPORT COURSES FROM A COURSE DIRECTORY -->
+  <div id="modal-import" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="import-title">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h3 id="import-title">Add courses for this semester</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-import" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-form">
+        <div id="import-source" class="source-strip"></div>
+        <p class="form-hint">The directory lists when each course is offered, not your programme's curriculum or your registration. Tick only the courses you are actually taking. Courses marked <span class="badge badge-level">Level match</span> have a course number that matches your year of study (1xx for first year, 2xx for second, and so on).</p>
+        <div class="import-toolbar">
+          <input type="search" id="import-search" placeholder="Search by code, name or acronym" aria-label="Search courses" />
+          <label class="inline-check"><input type="checkbox" id="import-level-only" checked /> Level matches only</label>
+        </div>
+        <div id="import-list" class="import-list" aria-live="polite"></div>
+        <p id="import-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="import-manual">Add a course manually</button>
+          <button type="button" class="btn btn-primary" id="import-submit" disabled>Add selected</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: HISTORICAL GRADE SLABS -->
+  <div id="modal-distribution" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dist-title">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h3 id="dist-title">Past grade slabs</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-distribution" aria-label="Close">&times;</button>
+      </div>
+      <form id="dist-form" class="modal-form">
+        <p class="form-hint">Enter a previous offering's grade cutoffs (minimum total out of 100 for each grade). If you also know how many students got each grade, add the counts to see a percentile range. Cutoffs alone show only which grade band you would fall in. Only you can see this data.</p>
+        <div class="form-row-2">
+          <label>
+            <span>Cohort</span>
+            <input type="text" id="dist-label" maxlength="120" placeholder="CSE101 · Monsoon 2025" required />
+          </label>
+          <label>
+            <span>Source (optional)</span>
+            <input type="text" id="dist-source" maxlength="300" placeholder="e.g. instructor's grade announcement" />
+          </label>
+        </div>
+        <div class="dist-head"><span>Grade</span><span>Minimum score (/100)</span><span>Students (optional)</span><span></span></div>
+        <div id="dist-rows" class="dist-rows"></div>
+        <button type="button" id="btn-dist-add-row" class="btn btn-sm btn-outline">Add Grade</button>
+        <p id="dist-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger-ghost hidden" id="btn-dist-delete">Delete</button>
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-distribution">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
   <script src="{{ url_for('static', filename='app.js') }}"></script>

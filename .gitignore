@@ -5,3 +5,4 @@ __pycache__/
 semtrack.db
 .DS_Store
 *.zip
+.env

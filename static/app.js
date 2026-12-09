@@ -12,18 +12,35 @@ const state = {
   selectedTemplateSlug: null,
   customComponents: [],
   simOverrides: {},
+  csrf: "",
+  institutions: [],
+  view: null, // null = server default (current semester); number | "none" | "all"
+  semesters: [],
+  courseSetupId: null, // when set, the course modal configures an existing course
+  importData: null,
+  importSelected: new Set(),
+  distRows: [],
 };
 
 // ── Utilities ────────────────────────────────────────────────────────────
 
 async function api(url, options = {}) {
-  const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    ...options,
-  });
+  const method = (options.method || "GET").toUpperCase();
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (method !== "GET" && state.csrf) headers["X-CSRF-Token"] = state.csrf;
+  let res;
+  try {
+    res = await fetch(url, { ...options, headers, credentials: "same-origin" });
+  } catch (err) {
+    throw new Error("Can't reach SemTrack. Check your connection and try again.");
+  }
   const data = await res.json().catch(() => ({}));
+  if (data.csrf_token) state.csrf = data.csrf_token;
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const error = new Error(data.error || `Request failed (${res.status})`);
+    error.status = res.status;
+    error.data = data;
+    throw error;
   }
   return data;
 }
@@ -69,7 +86,15 @@ function selectedCourse() {
 
 async function boot() {
   bindEvents();
-  const me = await api("/api/auth/me");
+  bindPlatformEvents();
+  let me;
+  try {
+    [me] = await Promise.all([api("/api/auth/me"), loadInstitutions()]);
+  } catch (err) {
+    showAuthView();
+    showToast(err.message);
+    return;
+  }
   state.demoAccounts = me.demo_accounts || [];
   state.user = me.user;
   renderDemoAccounts();
@@ -90,8 +115,8 @@ async function enterWorkspace() {
   document.getElementById("auth-view").classList.add("hidden");
   document.getElementById("app-view").classList.remove("hidden");
 
-  const metaEl = document.getElementById("student-meta");
-  metaEl.textContent = `${state.user.full_name} · Roll ${state.user.roll_number} · ${state.user.program}`;
+  renderStudentMeta();
+  state.view = null;
 
   const resetBtn = document.getElementById("btn-reset-demo");
   if (state.user.is_demo) {
@@ -101,11 +126,18 @@ async function enterWorkspace() {
   }
 
   await Promise.all([loadDashboard(), loadTemplates()]);
+  if (!state.user.onboarded) {
+    openProfileModal({ onboarding: true });
+  }
 }
 
 async function loadDashboard() {
-  const data = await api("/api/dashboard");
+  const query = state.view === null ? "" : `?semester=${encodeURIComponent(state.view)}`;
+  const data = await api(`/api/dashboard${query}`);
+  state.view = data.view;
+  state.semesters = data.semesters || [];
   state.courses = data.courses || [];
+  renderSemesterSelect(data);
   if (!state.courses.some((c) => c.id === state.selectedCourseId)) {
     state.selectedCourseId = state.courses[0]?.id ?? null;
   }
@@ -121,6 +153,7 @@ async function loadTemplates() {
 }
 
 function renderDemoAccounts() {
+  document.getElementById("sample-section").classList.toggle("hidden", !state.demoAccounts.length);
   const container = document.getElementById("demo-accounts-list");
   container.innerHTML = state.demoAccounts
     .map(
@@ -128,7 +161,7 @@ function renderDemoAccounts() {
       <button type="button" class="demo-account-btn" data-demo-email="${escapeHtml(acc.email)}">
         <div>
           <strong>${escapeHtml(acc.full_name)}</strong>
-          <span>${escapeHtml(acc.program)} · ${escapeHtml(acc.email)}</span>
+          <span>${escapeHtml(acc.program)}</span>
         </div>
         <span class="demo-go">Open</span>
       </button>
@@ -167,8 +200,8 @@ function renderDashboard(summary) {
       <span>Pending Items</span>
       <strong>${summary.pending_count}</strong>
     </div>
-    <div class="kpi-item">
-      <span>Avg Pace</span>
+    <div class="kpi-item" title="Average of your own pace across these courses (marks earned ÷ marks graded so far)">
+      <span>Your Avg Pace</span>
       <strong>${summary.overall_pace_pct !== null ? `${summary.overall_pace_pct}%` : "—"}</strong>
     </div>
   `;
@@ -176,22 +209,26 @@ function renderDashboard(summary) {
   const grid = document.getElementById("courses-grid");
   const emptyState = document.getElementById("empty-courses-state");
   const workspace = document.getElementById("course-workspace");
+  const setupCard = document.getElementById("course-setup");
 
   if (!state.courses.length) {
     grid.innerHTML = "";
     emptyState.classList.remove("hidden");
     workspace.classList.add("hidden");
+    setupCard.classList.add("hidden");
+    document.getElementById("btn-empty-import").classList.toggle("hidden", !catalogAvailable() || typeof state.view !== "number");
     return;
   }
 
   emptyState.classList.add("hidden");
-  workspace.classList.remove("hidden");
 
   grid.innerHTML = state.courses
     .map((c) => {
       const isSelected = c.id === state.selectedCourseId;
       const pct = c.completed_weight > 0 ? Math.min(100, (c.earned_display / c.completed_weight) * 100) : 0;
-      const statusLabel = c.next_due_label
+      const statusLabel = !c.components.length
+        ? `<span class="badge badge-amber">Set up grading</span>`
+        : c.next_due_label
         ? `<span class="badge badge-amber">${escapeHtml(c.next_due_label)}</span>`
         : c.pending_count > 0
         ? `<span class="badge badge-amber">${c.pending_count} pending</span>`
@@ -204,13 +241,16 @@ function renderDashboard(summary) {
             ${statusLabel}
           </div>
           <h3 class="course-title">${escapeHtml(c.name)}</h3>
+          ${courseSubline(c)}
           <div class="course-score-big">${fmt2(c.earned_display)} <span class="course-score-denom">/ ${fmtNum(c.completed_weight)}</span></div>
           <div class="progress-track">
             <div class="progress-fill" style="width:${pct.toFixed(1)}%"></div>
           </div>
           <div class="course-meta-row">
-            <span>Target: ${fmtNum(c.target_score)} / ${fmtNum(c.configured_weight)}</span>
-            <span>${c.current_pace_pct !== null ? `${c.current_pace_pct}% pace` : "No marks yet"}</span>
+            ${c.components.length
+              ? `<span>Target: ${fmtNum(c.target_score)} / ${fmtNum(c.configured_weight)}</span>
+                 <span>${c.current_pace_pct !== null ? `${c.current_pace_pct}% pace` : "No marks yet"}</span>`
+              : `<span>Grading policy not set up yet</span>`}
           </div>
         </button>
       `;
@@ -232,6 +272,23 @@ function renderSelectedCourse() {
   const course = selectedCourse();
   if (!course) return;
 
+  const workspace = document.getElementById("course-workspace");
+  const setupCard = document.getElementById("course-setup");
+  if (!course.components.length) {
+    workspace.classList.add("hidden");
+    setupCard.classList.remove("hidden");
+    document.getElementById("setup-course-title").textContent = `${course.name} (${course.code})`;
+    document.getElementById("setup-course-meta").textContent = [
+      course.term,
+      course.credits ? `${course.credits} credits` : null,
+      course.catalog_source ? `Imported from ${course.catalog_source}` : null,
+    ].filter(Boolean).join(" · ");
+    return;
+  }
+  setupCard.classList.add("hidden");
+  workspace.classList.remove("hidden");
+
+  renderComparison(course);
   renderTargetPlanner(course);
   renderChart(course);
   renderComponentsBreakdown(course);
@@ -576,13 +633,22 @@ async function runSimulation(course, extraHypothetical = null) {
 // ── Modals: Marks, Courses, Privacy ──────────────────────────────────────
 
 function openMarksModal({ courseId, componentId = null, assessment = null } = {}) {
+  const gradable = state.courses.filter((c) => c.components.length);
+  if (!gradable.length) {
+    const course = selectedCourse();
+    if (course) {
+      showToast("Set up this course's grading policy before adding marks.");
+      openCourseModal(course);
+    }
+    return;
+  }
   const courseSelect = document.getElementById("marks-course");
-  courseSelect.innerHTML = state.courses
+  courseSelect.innerHTML = gradable
     .map((c) => `<option value="${c.id}">${escapeHtml(c.code)} — ${escapeHtml(c.name)}</option>`)
     .join("");
 
   const activeCourseId = courseId || selectedCourse()?.id;
-  if (activeCourseId) courseSelect.value = String(activeCourseId);
+  if (activeCourseId && gradable.some((c) => c.id === activeCourseId)) courseSelect.value = String(activeCourseId);
 
   populateMarksComponents(componentId);
 
@@ -669,7 +735,18 @@ function updateMarksPreview() {
   preview.textContent = `Preview: (${score} / ${max}) × ${comp.item_weight} = ${weighted.toFixed(2)} pts`;
 }
 
-function openCourseModal() {
+function openCourseModal(setupCourse = null) {
+  state.courseSetupId = setupCourse ? setupCourse.id : null;
+  document.getElementById("modal-course-title").textContent = setupCourse
+    ? `Grading policy for ${setupCourse.code}`
+    : "Add Course & Grading Policy";
+  document.getElementById("tpl-overrides").classList.toggle("hidden", Boolean(setupCourse));
+  document.getElementById("custom-course-fields").classList.toggle("hidden", Boolean(setupCourse));
+  ["custom-code", "custom-name", "custom-target"].forEach((id) => {
+    document.getElementById(id).required = !setupCourse;
+  });
+  document.getElementById("tpl-course-error").classList.add("hidden");
+  document.getElementById("custom-course-error").classList.add("hidden");
   renderTemplatesPicker();
   if (!state.customComponents.length) {
     state.customComponents = [
@@ -812,7 +889,7 @@ function bindEvents() {
       });
       state.user = res.user;
       await enterWorkspace();
-      showToast("Account created! Add a course template to begin.");
+      showToast("Account created. Next, set up your profile.");
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
@@ -824,10 +901,13 @@ function bindEvents() {
     await api("/api/auth/logout", { method: "POST" });
     state.user = null;
     state.courses = [];
+    state.view = null;
+    closeAllModals();
     showAuthView();
   });
 
   document.getElementById("btn-reset-demo").addEventListener("click", async () => {
+    if (!confirm("Restore the sample accounts to their original marks?")) return;
     const res = await api("/api/demo/reset", { method: "POST" });
     state.user = res.user;
     state.selectedCourseId = null;
@@ -844,8 +924,8 @@ function bindEvents() {
     }
     openMarksModal();
   });
-  document.getElementById("btn-add-course").addEventListener("click", openCourseModal);
-  document.getElementById("btn-empty-add-course").addEventListener("click", openCourseModal);
+  document.getElementById("btn-add-course").addEventListener("click", () => openCourseModal());
+  document.getElementById("btn-empty-add-course").addEventListener("click", () => openCourseModal());
 
   // Privacy modal
   document.getElementById("btn-privacy").addEventListener("click", () => {
@@ -919,6 +999,7 @@ function bindEvents() {
   document.getElementById("btn-delete-course").addEventListener("click", async () => {
     const course = selectedCourse();
     if (!course) return;
+    if (!confirm(`Remove ${course.code} and all of its marks? This cannot be undone.`)) return;
     try {
       await api(`/api/courses/${course.id}`, { method: "DELETE" });
       state.selectedCourseId = null;
@@ -1025,18 +1106,25 @@ function bindEvents() {
     const errEl = document.getElementById("tpl-course-error");
     errEl.classList.add("hidden");
     try {
-      const res = await api("/api/courses", {
-        method: "POST",
-        body: JSON.stringify({
-          template_slug: state.selectedTemplateSlug,
-          name: document.getElementById("tpl-name").value.trim() || undefined,
-          target_score: Number(document.getElementById("tpl-target").value),
-        }),
-      });
+      const res = state.courseSetupId
+        ? await api(`/api/courses/${state.courseSetupId}/components`, {
+            method: "POST",
+            body: JSON.stringify({ template_slug: state.selectedTemplateSlug }),
+          })
+        : await api("/api/courses", {
+            method: "POST",
+            body: JSON.stringify({
+              template_slug: state.selectedTemplateSlug,
+              name: document.getElementById("tpl-name").value.trim() || undefined,
+              target_score: Number(document.getElementById("tpl-target").value),
+              semester_no: typeof state.view === "number" ? state.view : undefined,
+            }),
+          });
       state.selectedCourseId = res.course.id;
+      const wasSetup = Boolean(state.courseSetupId);
       closeModal("modal-course");
       await loadDashboard();
-      showToast(`Added ${res.course.name} from template.`);
+      showToast(wasSetup ? `Grading policy added to ${res.course.name}.` : `Added ${res.course.name} from template.`);
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
@@ -1048,19 +1136,27 @@ function bindEvents() {
     const errEl = document.getElementById("custom-course-error");
     errEl.classList.add("hidden");
     try {
-      const res = await api("/api/courses", {
-        method: "POST",
-        body: JSON.stringify({
-          code: document.getElementById("custom-code").value.trim(),
-          name: document.getElementById("custom-name").value.trim(),
-          target_score: Number(document.getElementById("custom-target").value),
-          components: state.customComponents.map((c) => ({ ...c, seed_pending: true })),
-        }),
-      });
+      const components = state.customComponents.map((c) => ({ ...c, seed_pending: true }));
+      const res = state.courseSetupId
+        ? await api(`/api/courses/${state.courseSetupId}/components`, {
+            method: "POST",
+            body: JSON.stringify({ components }),
+          })
+        : await api("/api/courses", {
+            method: "POST",
+            body: JSON.stringify({
+              code: document.getElementById("custom-code").value.trim(),
+              name: document.getElementById("custom-name").value.trim(),
+              target_score: Number(document.getElementById("custom-target").value),
+              semester_no: typeof state.view === "number" ? state.view : undefined,
+              components,
+            }),
+          });
       state.selectedCourseId = res.course.id;
+      const wasSetup = Boolean(state.courseSetupId);
       closeModal("modal-course");
       await loadDashboard();
-      showToast(`Created custom course ${res.course.name}.`);
+      showToast(wasSetup ? `Grading policy added to ${res.course.name}.` : `Created custom course ${res.course.name}.`);
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
@@ -1090,6 +1186,508 @@ async function saveCourseTarget(target) {
   } catch (err) {
     showToast(err.message);
   }
+}
+
+// ── Profile, onboarding & semesters ──────────────────────────────────────
+
+async function loadInstitutions() {
+  const data = await api("/api/institutions");
+  state.institutions = data.institutions || [];
+}
+
+function currentInstitution() {
+  return state.institutions.find((i) => i.id === state.user?.institution_id) || null;
+}
+
+function catalogAvailable() {
+  return Boolean(currentInstitution()?.catalog_available);
+}
+
+function renderStudentMeta() {
+  const u = state.user;
+  const parts = [u.full_name];
+  if (u.institution_name) parts.push(u.institution_name);
+  if (u.program) parts.push(u.program);
+  if (u.current_semester) parts.push(`Semester ${u.current_semester}`);
+  document.getElementById("student-meta").textContent = parts.join(" · ");
+  document.getElementById("btn-import-courses").classList.toggle("hidden", !catalogAvailable());
+}
+
+function courseSubline(c) {
+  const bits = [];
+  if (c.acronym) bits.push(escapeHtml(c.acronym));
+  if (c.credits) bits.push(`${c.credits} credits`);
+  if (state.view === "all" || state.view === "none") bits.push(escapeHtml(c.term));
+  return bits.length ? `<p class="course-subline">${bits.join(" · ")}</p>` : "";
+}
+
+function semesterLabel(n) {
+  return n === null || n === undefined ? "Unassigned courses" : `Semester ${n}`;
+}
+
+function renderSemesterSelect(data) {
+  const select = document.getElementById("semester-select");
+  const current = data.current_semester;
+  const known = new Map();
+  (data.semesters || []).forEach((s) => known.set(s.semester_no, s));
+  if (current && !known.has(current)) known.set(current, { semester_no: current, course_count: 0 });
+
+  const numbered = [...known.keys()].filter((k) => k !== null).sort((a, b) => b - a);
+  const options = numbered.map((n) => {
+    const info = known.get(n);
+    const tags = [];
+    if (n === current) tags.push("current");
+    if (info.term) tags.push(info.term);
+    return { value: String(n), label: `${semesterLabel(n)}${tags.length ? ` (${tags.join(", ")})` : ""}` };
+  });
+  if (known.has(null)) options.push({ value: "none", label: `Unassigned courses (${known.get(null).course_count})` });
+  options.push({ value: "all", label: "All semesters" });
+
+  select.innerHTML = options
+    .map((o) => `<option value="${o.value}">${escapeHtml(o.label)}</option>`)
+    .join("");
+  select.value = String(data.view);
+
+  const title = document.getElementById("semester-title");
+  const caption = document.getElementById("semester-caption");
+  if (data.view === "all") {
+    title.textContent = "All courses";
+    caption.textContent = "Every course on your account, across semesters.";
+  } else if (data.view === "none") {
+    title.textContent = "Unassigned courses";
+    caption.textContent = "Courses added before semesters existed. Open one and use Move to assign it a semester.";
+  } else {
+    title.textContent = semesterLabel(data.view);
+    caption.textContent =
+      data.view === current
+        ? "Your current semester. Select a course to see its grading breakdown and what you need next."
+        : "An earlier or later semester. Its courses and marks are kept as they are.";
+  }
+  document.getElementById("empty-title").textContent =
+    data.view === "all" ? "No courses yet" : `No courses in ${data.view === "none" ? "this list" : semesterLabel(data.view).toLowerCase()} yet`;
+}
+
+function fillSemesterOptions(select, selected) {
+  select.innerHTML = Array.from({ length: 10 }, (_, i) => i + 1)
+    .map((n) => `<option value="${n}" ${n === selected ? "selected" : ""}>Semester ${n}</option>`)
+    .join("");
+}
+
+function syncProfileInstitution() {
+  const id = document.getElementById("profile-institution").value;
+  const inst = state.institutions.find((i) => i.id === id);
+  document.getElementById("profile-other-wrap").classList.toggle("hidden", id !== "other");
+  document.getElementById("profile-other-name").required = id === "other";
+  document.getElementById("profile-institution-note").textContent = inst?.note || "";
+}
+
+function openProfileModal({ onboarding = false } = {}) {
+  const u = state.user;
+  state.profileOnboarding = onboarding;
+  document.getElementById("profile-title").textContent = onboarding ? "Set up your profile" : "Profile & semester";
+  document.getElementById("profile-intro").classList.toggle("hidden", !onboarding);
+  document.getElementById("profile-close").classList.toggle("hidden", onboarding);
+  document.getElementById("profile-cancel").classList.toggle("hidden", onboarding);
+  document.getElementById("profile-submit").textContent = onboarding ? "Continue" : "Save";
+  document.getElementById("profile-semester-note").classList.toggle("hidden", onboarding);
+  document.getElementById("profile-error").classList.add("hidden");
+
+  const instSelect = document.getElementById("profile-institution");
+  instSelect.innerHTML =
+    `<option value="" disabled ${u.institution_id ? "" : "selected"}>Select your college</option>` +
+    state.institutions
+      .map((i) => `<option value="${escapeHtml(i.id)}" ${i.id === u.institution_id ? "selected" : ""}>${escapeHtml(i.name)}</option>`)
+      .join("");
+  document.getElementById("profile-other-name").value = u.institution_id === "other" ? u.institution_name || "" : "";
+  fillSemesterOptions(document.getElementById("profile-semester"), u.current_semester || 1);
+  document.getElementById("profile-batch").value = u.batch_year || "";
+  document.getElementById("profile-roll").value = u.roll_number || "";
+  document.getElementById("profile-program").value = u.program || "";
+  syncProfileInstitution();
+  openModal("modal-profile");
+}
+
+async function submitProfile(e) {
+  e.preventDefault();
+  const errEl = document.getElementById("profile-error");
+  errEl.classList.add("hidden");
+  const previousSemester = state.user.current_semester;
+  const previousInstitution = state.user.institution_id;
+  const payload = {
+    institution_id: document.getElementById("profile-institution").value,
+    institution_name: document.getElementById("profile-other-name").value.trim(),
+    current_semester: Number(document.getElementById("profile-semester").value),
+    batch_year: document.getElementById("profile-batch").value || null,
+    roll_number: document.getElementById("profile-roll").value.trim(),
+    program: document.getElementById("profile-program").value.trim(),
+    complete_onboarding: true,
+  };
+  try {
+    const res = await api("/api/profile", { method: "PATCH", body: JSON.stringify(payload) });
+    const onboarding = state.profileOnboarding;
+    state.profileOnboarding = false;
+    state.user = res.user;
+    renderStudentMeta();
+    closeModal("modal-profile");
+    const semesterChanged = previousSemester !== res.user.current_semester || previousInstitution !== res.user.institution_id;
+    if (semesterChanged) state.view = res.user.current_semester;
+    await loadDashboard();
+    if (onboarding || semesterChanged) {
+      const hasCourses = state.courses.length > 0;
+      if (catalogAvailable() && !hasCourses) {
+        openImportModal();
+      } else if (!catalogAvailable() && onboarding) {
+        showToast("Automatic course import isn't available for your college yet. Add your courses manually.");
+        openCourseModal();
+      } else {
+        showToast(`Now viewing semester ${res.user.current_semester}. Earlier semesters are still in the menu.`);
+      }
+    } else {
+      showToast("Profile saved.");
+    }
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  }
+}
+
+// ── Course import (course directory) ─────────────────────────────────────
+
+function targetSemester() {
+  return typeof state.view === "number" ? state.view : state.user.current_semester;
+}
+
+async function openImportModal() {
+  const semester = targetSemester();
+  if (!semester) {
+    openProfileModal();
+    return;
+  }
+  state.importSelected = new Set();
+  state.importData = null;
+  document.getElementById("import-title").textContent = `Add courses for semester ${semester}`;
+  document.getElementById("import-source").innerHTML = "";
+  document.getElementById("import-error").classList.add("hidden");
+  document.getElementById("import-search").value = "";
+  document.getElementById("import-level-only").checked = true;
+  document.getElementById("import-list").innerHTML = `<p class="muted-text">Loading the course directory…</p>`;
+  updateImportButton();
+  openModal("modal-import");
+  try {
+    state.importData = await api(`/api/catalog/suggestions?semester=${semester}`);
+    renderImportSource();
+    renderImportList();
+  } catch (err) {
+    document.getElementById("import-list").innerHTML = `
+      <div class="import-empty">
+        <p>${escapeHtml(err.message)}</p>
+        <p class="muted-text">You can still add courses manually.</p>
+      </div>`;
+  }
+}
+
+function formatDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function renderImportSource() {
+  const d = state.importData;
+  const src = d.source;
+  document.getElementById("import-title").textContent = `Add courses for semester ${d.semester} · ${d.term_label}`;
+  document.getElementById("import-source").innerHTML = `
+    <span>Source: <a href="${escapeHtml(src.source_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(src.source_name)}</a></span>
+    <span>Checked ${escapeHtml(formatDate(src.fetched_at))}${src.source_last_modified ? ` · directory updated ${escapeHtml(formatDate(src.source_last_modified))}` : ""}</span>
+    ${src.stale ? `<span class="badge badge-amber">${escapeHtml(src.warning || "Showing a saved copy")}</span>` : ""}
+    <span>Showing ${escapeHtml(d.term)} offerings. Semester ${d.semester} runs in ${escapeHtml(d.term)} (odd semesters run in Monsoon, even ones in Winter).</span>`;
+}
+
+function renderImportList() {
+  const d = state.importData;
+  if (!d) return;
+  const q = document.getElementById("import-search").value.trim().toLowerCase();
+  const levelOnly = document.getElementById("import-level-only").checked && !q;
+  const rows = d.courses.filter((c) => {
+    if (levelOnly && !c.level_match) return false;
+    if (!q) return true;
+    return [c.code_display, c.name, c.acronym || ""].some((v) => v.toLowerCase().includes(q));
+  });
+  const list = document.getElementById("import-list");
+  if (!rows.length) {
+    list.innerHTML = `<p class="muted-text import-empty">No ${escapeHtml(d.term)} courses match. Try searching, or untick "Level matches only".</p>`;
+    return;
+  }
+  list.innerHTML = rows
+    .map((c) => {
+      const checked = state.importSelected.has(c.code);
+      const meta = [
+        c.acronym,
+        c.credits ? `${c.credits} credits` : null,
+        c.prerequisites ? `Prereq: ${c.prerequisites}` : null,
+        c.antirequisites ? `Anti-req: ${c.antirequisites}` : null,
+      ].filter(Boolean).map(escapeHtml).join(" · ");
+      return `
+        <label class="import-row ${c.already_added ? "is-added" : ""}">
+          <input type="checkbox" data-import-code="${escapeHtml(c.code)}" ${checked ? "checked" : ""} ${c.already_added ? "disabled" : ""} />
+          <div class="import-row-main">
+            <div class="import-row-title">
+              <span class="course-code">${escapeHtml(c.code_display)}</span>
+              <strong>${escapeHtml(c.name)}</strong>
+            </div>
+            ${meta ? `<small>${meta}</small>` : ""}
+          </div>
+          ${c.already_added ? `<span class="badge badge-emerald">Added</span>` : c.level_match ? `<span class="badge badge-level">Level match</span>` : ""}
+        </label>`;
+    })
+    .join("");
+  list.querySelectorAll("[data-import-code]").forEach((box) => {
+    box.addEventListener("change", () => {
+      if (box.checked) state.importSelected.add(box.dataset.importCode);
+      else state.importSelected.delete(box.dataset.importCode);
+      updateImportButton();
+    });
+  });
+}
+
+function updateImportButton() {
+  const btn = document.getElementById("import-submit");
+  const n = state.importSelected.size;
+  btn.disabled = n === 0;
+  btn.textContent = n ? `Add ${n} course${n === 1 ? "" : "s"}` : "Add selected";
+}
+
+async function submitImport() {
+  const errEl = document.getElementById("import-error");
+  errEl.classList.add("hidden");
+  const btn = document.getElementById("import-submit");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/catalog/import", {
+      method: "POST",
+      body: JSON.stringify({ semester: state.importData.semester, codes: [...state.importSelected] }),
+    });
+    closeModal("modal-import");
+    state.view = res.semester;
+    state.selectedCourseId = null;
+    await loadDashboard();
+    const notes = [];
+    if (res.added.length) notes.push(`Added ${res.added.join(", ")}`);
+    if (res.skipped_existing.length) notes.push(`already had ${res.skipped_existing.join(", ")}`);
+    showToast(`${notes.join("; ")}. Next, set up each course's grading.`);
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+    updateImportButton();
+  }
+}
+
+// ── Historical comparison ────────────────────────────────────────────────
+
+function renderComparison(course) {
+  const cmp = course.comparison;
+  const body = document.getElementById("cmp-body");
+  const btn = document.getElementById("btn-edit-distribution");
+  btn.textContent = cmp ? "Edit Grade Slabs" : "Add Grade Slabs";
+  document.getElementById("cmp-title").textContent = cmp ? `Against ${cmp.cohort_label}` : "Compare with a past cohort";
+
+  if (!cmp) {
+    body.innerHTML = `<p class="muted-text">No historical data yet. If you have a past offering's grade cutoffs (and ideally how many students got each grade), add them to see where your marks would have landed. SemTrack has no class data of its own and doesn't estimate it.</p>`;
+    return;
+  }
+
+  const provenance = `<p class="cmp-provenance">Historical data you entered${cmp.source_note ? ` · Source: ${escapeHtml(cmp.source_note)}` : ""} · Past cutoffs can differ from this offering's.</p>`;
+  if (!cmp.result) {
+    body.innerHTML = `<p class="muted-text">Enter some graded marks to compare against ${escapeHtml(cmp.cohort_label)}.</p>${provenance}`;
+    return;
+  }
+  const r = cmp.result;
+  const basisText =
+    cmp.basis === "final"
+      ? `Your final total: <strong>${fmt2(cmp.score_pct)} / 100</strong>`
+      : `Your current pace: <strong>${fmt2(cmp.score_pct)}%</strong> of marks graded so far (projection, assumes you keep this pace)`;
+  const gradeText = r.below_lowest_cutoff
+    ? `Below the lowest cutoff (${escapeHtml(cmp.bands[cmp.bands.length - 1].grade)} at ${fmtNum(cmp.bands[cmp.bands.length - 1].min_score)})`
+    : `Grade band <strong>${escapeHtml(r.grade)}</strong> (${fmtNum(r.band_range[0])}${r.band_range[1] !== null ? `–${fmtNum(r.band_range[1])}` : "+"})`;
+  let pctText;
+  if (r.method === "counts") {
+    pctText =
+      r.percentile_low === r.percentile_high
+        ? `About the ${fmtNum(r.percentile_low)}th percentile of that cohort (n = ${r.sample_size})`
+        : `Between the ${fmtNum(r.percentile_low)}th and ${fmtNum(r.percentile_high)}th percentile of that cohort (n = ${r.sample_size}). Slab counts can't place you more precisely within a grade.`;
+  } else {
+    pctText = "Percentile not available: cutoffs alone don't show how many students were in each grade. Add student counts to see a range.";
+  }
+  body.innerHTML = `
+    <div class="cmp-grid">
+      <div><span class="cmp-label">Score used</span><p>${basisText}</p></div>
+      <div><span class="cmp-label">Grade under past cutoffs</span><p>${gradeText}</p></div>
+      <div><span class="cmp-label">Position in that cohort</span><p>${pctText}</p></div>
+    </div>
+    <span class="badge ${cmp.basis === "final" ? "badge-emerald" : "badge-amber"}">${cmp.basis === "final" ? "Final marks vs. historical data" : "Estimate from partial marks"}</span>
+    ${provenance}`;
+}
+
+function openDistributionModal() {
+  const course = selectedCourse();
+  if (!course) return;
+  const cmp = course.comparison;
+  document.getElementById("dist-title").textContent = `Past grade slabs · ${course.code}`;
+  document.getElementById("dist-label").value = cmp?.cohort_label || "";
+  document.getElementById("dist-source").value = cmp?.source_note || "";
+  document.getElementById("dist-error").classList.add("hidden");
+  document.getElementById("btn-dist-delete").classList.toggle("hidden", !cmp);
+  state.distRows = cmp
+    ? cmp.bands.map((b) => ({ grade: b.grade, min_score: b.min_score, count: b.count ?? "" }))
+    : [
+        { grade: "A", min_score: "", count: "" },
+        { grade: "B", min_score: "", count: "" },
+        { grade: "C", min_score: "", count: "" },
+      ];
+  renderDistRows();
+  openModal("modal-distribution");
+}
+
+function renderDistRows() {
+  const container = document.getElementById("dist-rows");
+  container.innerHTML = state.distRows
+    .map(
+      (r, idx) => `
+      <div class="dist-row" data-dist-idx="${idx}">
+        <input type="text" maxlength="10" value="${escapeHtml(r.grade)}" data-field="grade" aria-label="Grade" required />
+        <input type="number" min="0" max="100" step="0.01" value="${escapeHtml(r.min_score)}" data-field="min_score" aria-label="Minimum score" required />
+        <input type="number" min="0" step="1" value="${escapeHtml(r.count)}" data-field="count" aria-label="Number of students" />
+        <button type="button" class="icon-btn icon-btn-del" data-dist-remove="${idx}" aria-label="Remove grade">&times;</button>
+      </div>`
+    )
+    .join("");
+  container.querySelectorAll("[data-dist-idx]").forEach((row) => {
+    const idx = Number(row.dataset.distIdx);
+    row.querySelectorAll("[data-field]").forEach((input) => {
+      input.addEventListener("input", () => {
+        state.distRows[idx][input.dataset.field] = input.value;
+      });
+    });
+  });
+  container.querySelectorAll("[data-dist-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (state.distRows.length <= 2) return;
+      state.distRows.splice(Number(btn.dataset.distRemove), 1);
+      renderDistRows();
+    });
+  });
+}
+
+async function submitDistribution(e) {
+  e.preventDefault();
+  const course = selectedCourse();
+  const errEl = document.getElementById("dist-error");
+  errEl.classList.add("hidden");
+  try {
+    await api(`/api/courses/${course.id}/grade-distribution`, {
+      method: "PUT",
+      body: JSON.stringify({
+        cohort_label: document.getElementById("dist-label").value.trim(),
+        source_note: document.getElementById("dist-source").value.trim(),
+        bands: state.distRows.map((r) => ({ grade: r.grade.trim(), min_score: r.min_score, count: r.count === "" ? null : r.count })),
+      }),
+    });
+    closeModal("modal-distribution");
+    await loadDashboard();
+    showToast("Grade slabs saved.");
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  }
+}
+
+function closeAllModals() {
+  document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.add("hidden"));
+}
+
+function bindPlatformEvents() {
+  document.getElementById("btn-profile").addEventListener("click", () => openProfileModal());
+  document.getElementById("profile-form").addEventListener("submit", submitProfile);
+  document.getElementById("profile-institution").addEventListener("change", syncProfileInstitution);
+
+  document.getElementById("semester-select").addEventListener("change", async (e) => {
+    const v = e.target.value;
+    state.view = v === "all" || v === "none" ? v : Number(v);
+    state.selectedCourseId = null;
+    state.simOverrides = {};
+    try {
+      await loadDashboard();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-import-courses").addEventListener("click", openImportModal);
+  document.getElementById("btn-empty-import").addEventListener("click", openImportModal);
+  document.getElementById("import-search").addEventListener("input", renderImportList);
+  document.getElementById("import-level-only").addEventListener("change", renderImportList);
+  document.getElementById("import-submit").addEventListener("click", submitImport);
+  document.getElementById("import-manual").addEventListener("click", () => {
+    closeModal("modal-import");
+    openCourseModal();
+  });
+
+  document.getElementById("btn-setup-policy").addEventListener("click", () => {
+    const course = selectedCourse();
+    if (course) openCourseModal(course);
+  });
+  document.getElementById("btn-setup-delete").addEventListener("click", async () => {
+    const course = selectedCourse();
+    if (!course || !confirm(`Remove ${course.code} from this semester?`)) return;
+    try {
+      await api(`/api/courses/${course.id}`, { method: "DELETE" });
+      state.selectedCourseId = null;
+      await loadDashboard();
+      showToast(`Removed ${course.code}.`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-move-course").addEventListener("click", async () => {
+    const course = selectedCourse();
+    if (!course) return;
+    const answer = prompt(`Move ${course.code} to which semester? (1–10)`, course.semester_no || state.user.current_semester || 1);
+    if (answer === null) return;
+    try {
+      await api(`/api/courses/${course.id}`, { method: "PATCH", body: JSON.stringify({ semester_no: Number(answer) }) });
+      await loadDashboard();
+      showToast(`Moved ${course.code} to semester ${Number(answer)}.`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-edit-distribution").addEventListener("click", openDistributionModal);
+  document.getElementById("dist-form").addEventListener("submit", submitDistribution);
+  document.getElementById("btn-dist-add-row").addEventListener("click", () => {
+    if (state.distRows.length >= 15) return;
+    state.distRows.push({ grade: "", min_score: "", count: "" });
+    renderDistRows();
+  });
+  document.getElementById("btn-dist-delete").addEventListener("click", async () => {
+    const course = selectedCourse();
+    if (!course || !confirm("Delete the grade slabs for this course?")) return;
+    try {
+      await api(`/api/courses/${course.id}/grade-distribution`, { method: "DELETE" });
+      closeModal("modal-distribution");
+      await loadDashboard();
+      showToast("Grade slabs deleted.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (state.profileOnboarding && !document.getElementById("modal-profile").classList.contains("hidden")) return;
+    closeAllModals();
+  });
 }
 
 document.addEventListener("DOMContentLoaded", boot);

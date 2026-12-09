@@ -123,6 +123,9 @@ def client(tmp_path: Path):
     app = create_app(db_path=db_file)
     app.config["TESTING"] = True
     with app.test_client() as test_client:
+        # Mutating API calls require the session's CSRF token header.
+        token = test_client.get("/api/auth/me").get_json()["csrf_token"]
+        test_client.environ_base["HTTP_X_CSRF_TOKEN"] = token
         yield test_client
 
 
@@ -179,3 +182,25 @@ def test_mark_entry_validation_simulation_and_cross_user_isolation(client):
     client.post("/api/auth/demo", json={"email": "meera26118@iiitd.ac.in"})
     forbidden = client.patch(f"/api/courses/{hci['id']}", json={"target_score": 95})
     assert forbidden.status_code == 404
+
+
+def test_course_pace_uses_exact_completed_weight():
+    """Regression: pace must divide by the exact completed weight, not a rounded one.
+
+    Best 3 of 4 quizzes worth 20 gives 6.6667 per quiz. A single 17/20 quiz is
+    exactly 85% pace; summing the rounded completed weight (6.67) gave 84.96%.
+    """
+    from rules_engine import evaluate_course
+
+    course = {"id": 1, "code": "CSE101", "name": "IP", "target_score": 80.0, "total_scale": 100.0}
+    comps = [
+        (
+            {"id": 1, "name": "Quizzes", "rule_type": "best_n", "rule_param": 3, "expected_count": 4, "total_weight": 20.0},
+            [{"id": 1, "title": "Quiz 1", "score": 17.0, "maximum": 20.0, "status": "graded"}],
+        ),
+        ({"id": 2, "name": "Endsem", "rule_type": "all_weighted", "rule_param": 0, "expected_count": 1, "total_weight": 80.0}, []),
+    ]
+    res = evaluate_course(course, comps)
+    assert res["current_pace_pct"] == 85.0
+    assert res["completed_weight"] == 6.67
+    assert res["remaining_weight"] == 93.33

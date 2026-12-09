@@ -222,6 +222,7 @@ def evaluate_component(
         "earned_exact": earned_exact,
         "earned_display": _round2(earned_exact),
         "completed_weight": _round2(completed_weight),
+        "completed_weight_exact": completed_weight,
         "remaining_weight": _round2(remaining_weight),
         "graded_count": len(graded_entries),
         "kept_count": len(kept_indices),
@@ -322,7 +323,8 @@ def evaluate_course(
         res = evaluate_component(comp, assessments)
         component_results.append(res)
         earned_exact_total += res["earned_exact"]
-        completed_weight_total += res["completed_weight"]
+        # Sum the exact completed weight; rounding happens only for display.
+        completed_weight_total += res["completed_weight_exact"]
         configured_weight_total += res["total_weight"]
         pending_count_total += res["pending_count"]
         for ev in res["evaluations"]:
