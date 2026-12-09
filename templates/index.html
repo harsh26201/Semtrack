@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SemTrack — Academic Progress Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+</head>
+<body>
+  <!-- AUTH VIEW -->
+  <div id="auth-view" class="auth-shell hidden">
+    <main class="auth-card">
+      <header class="auth-header">
+        <div class="brand-row">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect width="32" height="32" rx="7" fill="#1E3A8A"/>
+              <rect x="7" y="18" width="4" height="7" rx="1" fill="#FFFFFF"/>
+              <rect x="14" y="14" width="4" height="11" rx="1" fill="#FFFFFF"/>
+              <rect x="21" y="10" width="4" height="15" rx="1" fill="#CBD5E1"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">SemTrack</h1>
+            <p class="brand-subtitle">Academic Progress &amp; Grading Policy Portal</p>
+          </div>
+        </div>
+      </header>
+
+      <div class="segmented-tabs" role="tablist">
+        <button type="button" class="auth-tab active" data-auth-tab="login">Sign In</button>
+        <button type="button" class="auth-tab" data-auth-tab="register">Create Account</button>
+      </div>
+
+      <form id="login-form" class="auth-form">
+        <label>
+          <span>Institutional Email</span>
+          <input type="email" name="email" placeholder="student@iiitd.ac.in" required />
+        </label>
+        <label>
+          <span>Password</span>
+          <input type="password" name="password" placeholder="Enter your password" required />
+        </label>
+        <p id="login-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+      </form>
+
+      <form id="register-form" class="auth-form hidden">
+        <label>
+          <span>Full Name</span>
+          <input type="text" name="full_name" placeholder="Riya Verma" required />
+        </label>
+        <div class="form-row-2">
+          <label>
+            <span>Roll Number</span>
+            <input type="text" name="roll_number" placeholder="2026095" />
+          </label>
+          <label>
+            <span>Program</span>
+            <input type="text" name="program" value="B.Tech CSE · Sem 1" />
+          </label>
+        </div>
+        <label>
+          <span>Institutional Email</span>
+          <input type="email" name="email" placeholder="riya26095@iiitd.ac.in" required />
+        </label>
+        <label>
+          <span>Password (minimum 4 characters)</span>
+          <input type="password" name="password" placeholder="Create password" required minlength="4" />
+        </label>
+        <p id="register-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-full">Create Account</button>
+      </form>
+
+      <section class="sample-section">
+        <p class="sample-label">Sample Student Records</p>
+        <div id="demo-accounts-list" class="sample-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MAIN APPLICATION VIEW -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-brand">
+          <div class="brand-mark-sm" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect width="32" height="32" rx="7" fill="#1E3A8A"/>
+              <rect x="7" y="18" width="4" height="7" rx="1" fill="#FFFFFF"/>
+              <rect x="14" y="14" width="4" height="11" rx="1" fill="#FFFFFF"/>
+              <rect x="21" y="10" width="4" height="15" rx="1" fill="#CBD5E1"/>
+            </svg>
+          </div>
+          <div>
+            <div class="topbar-title">SemTrack <span class="topbar-divider">/</span> <span class="topbar-context">Semester Overview</span></div>
+            <div class="topbar-student" id="student-meta"></div>
+          </div>
+        </div>
+
+        <nav class="topbar-actions" aria-label="Workspace actions">
+          <button type="button" id="btn-privacy" class="btn btn-ghost">Privacy</button>
+          <button type="button" id="btn-reset-demo" class="btn btn-ghost hidden">Reset Sample</button>
+          <button type="button" id="btn-add-course" class="btn btn-outline">Add Course</button>
+          <button type="button" id="btn-add-marks" class="btn btn-primary">Add Marks</button>
+          <button type="button" id="btn-logout" class="btn btn-ghost">Sign Out</button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="main-container">
+      <!-- Overview Header & KPIs -->
+      <section class="overview-bar">
+        <div>
+          <h2 class="section-title">Enrolled Courses</h2>
+          <p class="muted-text">Select a course to review grading rules, assessment weights, and target progress.</p>
+        </div>
+        <div class="summary-kpis" id="summary-kpis"></div>
+      </section>
+
+      <!-- Course Cards -->
+      <section aria-label="Course list">
+        <div id="courses-grid" class="courses-grid"></div>
+      </section>
+
+      <!-- Empty State -->
+      <section id="empty-courses-state" class="empty-state hidden">
+        <h3>No courses configured</h3>
+        <p>Add a course from an institutional template or define custom grading components.</p>
+        <button type="button" id="btn-empty-add-course" class="btn btn-primary">Add Course</button>
+      </section>
+
+      <!-- Selected Course Detail Workspace -->
+      <section id="course-workspace" class="workspace-grid hidden">
+        <div class="dashboard-duo">
+          <!-- Target Planner -->
+          <article class="card">
+            <div class="card-header-row">
+              <div>
+                <span class="eyebrow">Target Planner</span>
+                <h3 id="tp-course-title">HCI</h3>
+              </div>
+              <span id="tp-status-pill" class="badge">On Track</span>
+            </div>
+
+            <div class="tp-hero-number">
+              <span id="tp-needed-value" class="metric-primary">53.88 / 70</span>
+              <span id="tp-needed-caption" class="tp-caption">Required to reach 80 / 100</span>
+            </div>
+
+            <p id="tp-message" class="tp-message"></p>
+
+            <div class="tp-controls">
+              <div class="tp-slider-row">
+                <label for="tp-target-input">Target Total (/100)</label>
+                <div class="tp-input-group">
+                  <input type="number" id="tp-target-input" min="1" max="100" step="1" value="80" />
+                  <button type="button" id="btn-save-target" class="btn btn-sm btn-outline">Save</button>
+                </div>
+              </div>
+              <input type="range" id="tp-target-slider" min="40" max="100" step="1" value="80" />
+              <div class="tp-presets">
+                <button type="button" class="preset-chip" data-target="70">B (70)</button>
+                <button type="button" class="preset-chip" data-target="80">A- (80)</button>
+                <button type="button" class="preset-chip" data-target="85">A (85)</button>
+                <button type="button" class="preset-chip" data-target="90">A+ (90)</button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Weighted Assessment Trend -->
+          <article class="card">
+            <div class="card-header-row">
+              <div>
+                <span class="eyebrow">Weighted Trend</span>
+                <h3 id="chart-title">Weighted assessment trend</h3>
+              </div>
+              <div class="chart-legend">
+                <span class="legend-item"><span class="legend-dot legend-keep"></span> Kept</span>
+                <span class="legend-item"><span class="legend-dot legend-drop"></span> Dropped</span>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="trend-chart"></canvas>
+            </div>
+            <p id="chart-caption" class="chart-caption"></p>
+          </article>
+        </div>
+
+        <!-- Workspace View Switcher -->
+        <div class="workspace-tabs-bar">
+          <div class="workspace-tabs" role="tablist">
+            <button type="button" class="ws-tab active" data-ws-tab="rules">Grading Breakdown</button>
+            <button type="button" class="ws-tab" data-ws-tab="simulator">What-If Simulator</button>
+          </div>
+          <div class="workspace-meta-actions">
+            <button type="button" id="btn-toggle-trail" class="btn btn-sm btn-outline">Show Calculation Trail</button>
+            <button type="button" id="btn-delete-course" class="btn btn-sm btn-danger-ghost">Remove Course</button>
+          </div>
+        </div>
+
+        <!-- TAB 1: Grading Breakdown -->
+        <div id="tab-rules" class="rules-panel">
+          <div id="components-container" class="components-stack"></div>
+          <p class="formula-note">
+            <strong>Calculation Formula:</strong> (score ÷ maximum) × assessment weight, maintaining full precision until final summation.
+          </p>
+        </div>
+
+        <!-- TAB 2: What-If Simulator -->
+        <div id="tab-simulator" class="simulator-panel hidden">
+          <div class="card">
+            <div class="sim-header">
+              <div>
+                <span class="eyebrow">Scenario Planning</span>
+                <h3>What-If Score Simulator</h3>
+                <p class="muted-text">
+                  Adjust pending assessment scores or test a hypothetical score without modifying saved records.
+                </p>
+              </div>
+              <button type="button" id="btn-sim-reset" class="btn btn-sm btn-outline">Reset</button>
+            </div>
+
+            <div class="sim-comparison-bar">
+              <div class="sim-stat">
+                <span>Current Earned</span>
+                <strong id="sim-current-score">26.12 / 30</strong>
+              </div>
+              <div class="sim-arrow" aria-hidden="true">→</div>
+              <div class="sim-stat sim-stat-highlight">
+                <span>Projected Total</span>
+                <strong id="sim-projected-score">—</strong>
+              </div>
+              <div class="sim-stat">
+                <span>Target Comparison</span>
+                <strong id="sim-target-status">—</strong>
+              </div>
+            </div>
+
+            <div id="sim-inputs-list" class="sim-inputs-list"></div>
+
+            <div class="sim-hypothetical-box">
+              <h4>Simulate Additional Assessment</h4>
+              <div class="sim-hyp-row">
+                <select id="sim-hyp-component"></select>
+                <input type="text" id="sim-hyp-title" placeholder="Assessment title" value="Quiz 5 (Simulated)" />
+                <input type="number" id="sim-hyp-score" placeholder="Score" step="0.5" min="0" value="28" />
+                <input type="number" id="sim-hyp-max" placeholder="Max" step="1" min="1" value="30" />
+                <button type="button" id="btn-sim-run-hyp" class="btn btn-sm btn-primary">Simulate</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: ADD / EDIT MARKS -->
+  <div id="modal-marks" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-marks-title">Add Assessment Marks</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-marks" aria-label="Close">&times;</button>
+      </div>
+      <form id="marks-form" class="modal-form">
+        <input type="hidden" id="marks-assessment-id" />
+        <div class="form-row-2">
+          <label>
+            <span>Course</span>
+            <select id="marks-course" required></select>
+          </label>
+          <label>
+            <span>Component</span>
+            <select id="marks-component" required></select>
+          </label>
+        </div>
+        <label>
+          <span>Assessment Title</span>
+          <input type="text" id="marks-title" placeholder="e.g. Quiz 5 or Lab 4" required />
+        </label>
+        <div class="form-row-3">
+          <label>
+            <span>Status</span>
+            <select id="marks-status">
+              <option value="graded">Graded</option>
+              <option value="pending">Pending</option>
+            </select>
+          </label>
+          <label id="marks-score-wrap">
+            <span>Raw Score</span>
+            <input type="number" id="marks-score" step="0.01" min="0" placeholder="24.5" />
+          </label>
+          <label>
+            <span>Maximum Marks</span>
+            <input type="number" id="marks-max" step="0.01" min="0.01" placeholder="30" required />
+          </label>
+        </div>
+        <label id="marks-due-wrap" class="hidden">
+          <span>Due Label (optional)</span>
+          <input type="text" id="marks-due" placeholder="e.g. Due Friday" />
+        </label>
+        <div id="marks-live-preview" class="preview-strip">
+          Enter score and maximum marks to preview weighted contribution.
+        </div>
+        <p id="marks-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-marks">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD COURSE / TEMPLATE -->
+  <div id="modal-course" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h3>Add Course &amp; Grading Policy</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-course" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="segmented-tabs" role="tablist">
+        <button type="button" class="course-mode-tab active" data-course-mode="template">Course Template</button>
+        <button type="button" class="course-mode-tab" data-course-mode="custom">Custom Policy</button>
+      </div>
+
+      <form id="template-course-form" class="modal-form">
+        <div id="templates-grid" class="templates-grid"></div>
+        <div class="form-row-2">
+          <label>
+            <span>Course Name (optional override)</span>
+            <input type="text" id="tpl-name" placeholder="Use template name" />
+          </label>
+          <label>
+            <span>Target Score (/100)</span>
+            <input type="number" id="tpl-target" min="1" max="100" value="80" />
+          </label>
+        </div>
+        <p id="tpl-course-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-course">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add Course</button>
+        </div>
+      </form>
+
+      <form id="custom-course-form" class="modal-form hidden">
+        <div class="form-row-3">
+          <label>
+            <span>Course Code</span>
+            <input type="text" id="custom-code" placeholder="CSE201" required />
+          </label>
+          <label>
+            <span>Course Name</span>
+            <input type="text" id="custom-name" placeholder="Advanced Programming" required />
+          </label>
+          <label>
+            <span>Target (/100)</span>
+            <input type="number" id="custom-target" min="1" max="100" value="80" required />
+          </label>
+        </div>
+
+        <div class="custom-comps-head">
+          <span>Assessment Components</span>
+          <span id="custom-weight-sum" class="badge">Total: 100 pts</span>
+        </div>
+        <div id="custom-components-list" class="custom-comps-list"></div>
+        <button type="button" id="btn-add-custom-comp" class="btn btn-sm btn-outline">Add Component</button>
+
+        <p id="custom-course-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-course">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Course</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PRIVACY & DATA PREFERENCES -->
+  <div id="modal-privacy" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Privacy &amp; Data Preferences</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-privacy" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-form">
+        <div class="privacy-callout">
+          <strong>Student-Scoped Deterministic Evaluation</strong>
+          <p>Assessment scores are stored locally and isolated to your account. All weighted calculations use deterministic policy rules.</p>
+        </div>
+        <label class="toggle-row">
+          <input type="checkbox" id="pref-share-templates" />
+          <div>
+            <strong>Share anonymous course rule templates</strong>
+            <span class="muted-text">Allow others to reuse component structure without exposing personal scores.</span>
+          </div>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="pref-advisor-preview" />
+          <div>
+            <strong>Enable faculty advisor summary access</strong>
+            <span class="muted-text">Opt-in access for authorized academic advising workflows.</span>
+          </div>
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-privacy">Close</button>
+          <button type="button" id="btn-save-privacy" class="btn btn-primary">Save Preferences</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
