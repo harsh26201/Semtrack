@@ -4,14 +4,16 @@ SemTrack is a web app for students to track their courses, marks and grade targe
 
 ## What it does
 
-- **Accounts:** register and sign in with email and password. Each student sees only their own records.
+- **Accounts:** register and sign in with email and password. Registering requires agreeing to the Terms & Conditions, and the acceptance time and terms version are stored. Each student sees only their own records.
 - **College and semester setup:** pick your institution, current semester and admission year. Roll number and programme are optional, stay private to your account, and are never used for sign-in or verification.
 - **Course import for IIIT-Delhi:** SemTrack lists the courses offered in your semester's term (Monsoon or Winter), taken from the public [TechTree course directory](https://techtree.iiitd.edu.in/). You tick the courses you're actually taking. Nothing is added automatically.
 - **Other colleges:** add courses manually. Automatic import isn't available for them yet.
-- **Grading rules:** set up each course's components with *best N*, *drop lowest* or *all weighted* rules. Every assessment is marked KEEP, DROP or PENDING, with an optional calculation trail.
+- **Your own grading policy:** each course's components (quizzes, labs, assignments, exams, projects or anything else) and their weights come from you. Each component uses one of three rules: *Best K of N*, *Drop lowest K* of N, or *All items count*. Built-in templates are only optional, editable starting points. **Edit Policy / Weights** changes names, weights, rules, N and K, or adds and removes components, at any time. Recorded marks are kept and everything is recalculated. Every assessment is marked KEEP, DROP or PENDING, with an optional calculation trail.
+- **Policy checks:** Best K of N needs 1 ≤ K ≤ N, and Drop lowest K needs 0 ≤ K < N, so at least one item always counts. The total weight can't exceed 100. A component with fewer items than its rule needs says so in its header (for example "Needs at least 4 items; currently 2 added"). Missing items never count as completed.
 - **Target planner and what-if simulator:** see the marks you need on the remaining work to reach a target, and try hypothetical scores without saving them.
 - **Semesters:** change your current semester whenever you like. Earlier semesters, courses and marks stay as they are and remain available from the semester menu.
-- **Historical comparison:** enter a past offering's grade cutoffs for a course to see which grade band your marks fall in. If you also enter how many students got each grade, you get a percentile range for that cohort. SemTrack has no class data of its own. It works only from what you enter and labels the result as final or as a projection.
+- **Weighted trend chart:** a menu switches between an overview of all components (earned, missed on graded work, not graded yet) and the items of a single component.
+- **Historical comparison and benchmark:** enter a past offering's grade cutoffs for a course to see which grade band your marks fall in. If you also enter how many students got each grade, you get a percentile range for that cohort and the cohort's median grade. Optional grade points per grade (from your institution's published scheme) give an estimated grade-point average. That average is labelled as an estimate, not an official SGPA or CGPA. The dashboard's **Historical Benchmark** section shows this for every course in the semester. SemTrack has no class data of its own: it works only from what you enter and labels each result as final or as a projection. Sample accounts show invented benchmark data, marked "Synthetic demo data — not actual student results". Real accounts never receive it.
 
 ## About the IIIT-Delhi course data
 
@@ -21,7 +23,7 @@ The directory gives each course's name, code, acronym, credits, prerequisites, a
 
 - odd semesters are matched to Monsoon offerings and even semesters to Winter offerings;
 - courses whose number matches your year of study (1xx for first year, 2xx for second) are marked as level matches, which is a hint and not your curriculum;
-- imported courses start without any grading components. You enter the weightages from your course outline.
+- imported courses start without any grading components. TechTree is not treated as a source of grading policies, which can be outdated and vary between offerings. You enter the weightages from your course outline.
 
 ## Tech stack
 
@@ -82,12 +84,20 @@ To set a variable for one session, use `$env:DATABASE_URL="postgresql://..."` in
 
 Cross-device access works only when every device opens one deployed URL, backed by one database. To deploy:
 
-1. Create a managed PostgreSQL database with any provider.
+1. Create a managed PostgreSQL database with any provider, for example Supabase. On Supabase, copy a **pooler** connection string from *Connect* (the session pooler on port 5432 or the transaction pooler on port 6543). Both work over IPv4, which most web hosts need. SemTrack turns off server-side prepared statements, so the transaction pooler is fine. Append `?sslmode=require` if the string doesn't already set it. The connection string is a secret: keep it in the host's environment variables, never in the code or the browser.
 2. Deploy this repository to a Python web host. The `Procfile` start command is `gunicorn --preload --workers 2 --bind 0.0.0.0:$PORT "app:create_app()"`.
 3. On the host, set `SEMTRACK_ENV=production`, `SEMTRACK_SECRET_KEY` and `DATABASE_URL`, and serve the app over HTTPS.
 4. Check `GET /api/health`. It reports `"database": "postgres"` when the shared database is connected.
 
-Tables are created and upgraded automatically on start-up. Migrations only add tables and columns.
+Tables are created and upgraded automatically on start-up, and each applied version is recorded in `schema_migrations`. Migrations only add tables and columns, so no manual SQL is needed. For reference, migration 3 (terms acceptance, synthetic-data flag) is equivalent to:
+
+```sql
+ALTER TABLE users ADD COLUMN terms_accepted_at TEXT;
+ALTER TABLE users ADD COLUMN terms_version TEXT;
+ALTER TABLE grade_distributions ADD COLUMN is_synthetic INTEGER NOT NULL DEFAULT 0;
+```
+
+Accounts created before the Terms & Conditions existed keep working. Their `terms_accepted_at` is empty.
 
 To move accounts from a local `semtrack.db` into the shared database:
 
@@ -107,7 +117,7 @@ app.py              Flask app and JSON API
 rules_engine.py     Grading rules, target planner (no database access)
 db.py               Database adapter (SQLite/PostgreSQL), schema, migrations, sample data
 course_catalog.py   Institution list and the TechTree course-directory provider
-comparison.py       Historical grade-slab comparison
+comparison.py       Historical grade-slab comparison and the semester benchmark
 migrate_data.py     Copy accounts from a local SQLite file into the shared database
 templates/, static/ Front end
 tests/              pytest suite and fixtures

@@ -19,7 +19,7 @@ from flask import Flask, jsonify, render_template, request, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash
 
-from comparison import course_comparison, validate_bands
+from comparison import build_benchmark, course_comparison, validate_bands
 from course_catalog import (
     INSTITUTIONS,
     INSTITUTIONS_BY_ID,
@@ -39,14 +39,22 @@ from db import (
     verify_user_password,
 )
 from rules_engine import (
-    VALID_RULE_TYPES,
     evaluate_course,
     validate_assessment_values,
+    validate_component_config,
 )
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_PASSWORD_LENGTH = 8
 MAX_SEMESTER = 12
+MAX_COMPONENTS = 20
+COURSE_WEIGHT_LIMIT = 100.0
+# Bump when the Terms & Conditions text in templates/index.html changes.
+TERMS_VERSION = "2026-12-09"
+TEMPLATE_DISCLAIMER = (
+    "Suggested starting configuration only, not an official grading policy. "
+    "Check your course outline and edit the weights and rules to match it."
+)
 DEV_SECRET_KEY = "semtrack-local-development-only"
 
 
@@ -170,6 +178,8 @@ def create_app(
             "share_anonymous_templates": bool(row["share_anonymous_templates"]),
             "allow_advisor_preview": bool(row["allow_advisor_preview"]),
             "is_demo": bool(row["is_demo"]),
+            "terms_accepted_at": row.get("terms_accepted_at"),
+            "terms_version": row.get("terms_version"),
         }
 
     def _csrf_token() -> str:
@@ -222,11 +232,54 @@ def create_app(
             "source_note": row["source_note"],
             "bands": json.loads(row["bands_json"]),
             "updated_at": row["updated_at"],
+            "is_synthetic": bool(row.get("is_synthetic")),
         }
+
+    def _policy_rows(comps) -> list[dict[str, Any]]:
+        """The stored grading policy, as the policy editor needs it."""
+        return [
+            {
+                "id": comp["id"],
+                "name": comp["name"],
+                "rule_type": comp["rule_type"],
+                "rule_param": comp["rule_param"],
+                "expected_count": comp["expected_count"],
+                "total_weight": comp["total_weight"],
+                "item_count": len(items),
+                "graded_count": sum(1 for i in items if i.get("status") == "graded"),
+            }
+            for comp, items in comps
+        ]
 
     def _evaluate(conn, raw) -> dict[str, Any]:
         course, comps = raw
-        result = evaluate_course(course, comps)
+        try:
+            result = evaluate_course(course, comps)
+            result["policy_error"] = None
+        except ValueError as exc:
+            # A stored policy the engine rejects (e.g. saved before validation
+            # was strict). Show it as needing repair instead of failing the
+            # whole dashboard; marks stay untouched.
+            result = {
+                "id": course["id"],
+                "code": course["code"],
+                "name": course["name"],
+                "term": course.get("term"),
+                "target_score": course.get("target_score"),
+                "total_scale": course.get("total_scale") or 100.0,
+                "configured_weight": 0.0,
+                "earned_exact": 0.0,
+                "earned_display": 0.0,
+                "completed_weight": 0.0,
+                "remaining_weight": 0.0,
+                "current_pace_pct": None,
+                "pending_count": 0,
+                "next_due_label": None,
+                "components": [],
+                "target_plan": None,
+                "policy_error": str(exc),
+            }
+        result["policy"] = _policy_rows(comps)
         result["semester_no"] = course.get("semester_no")
         result["acronym"] = course.get("acronym")
         result["credits"] = course.get("credits")
@@ -256,21 +309,49 @@ def create_app(
         ).fetchone()
         return row is not None
 
-    def _insert_components(conn, course_id: int, components_spec: list[dict[str, Any]], seed_pending: bool, start_sort: int = 0) -> None:
+    def _validate_policy(components_spec: Any, existing_weight: float = 0.0) -> list[dict[str, Any]]:
+        """Validate submitted components with the engine's own rules.
+
+        Returns normalised specs; raises ValueError with a readable message.
+        """
+        if not isinstance(components_spec, list) or not components_spec:
+            raise ValueError("Include at least one grading component.")
+        if len(components_spec) > MAX_COMPONENTS:
+            raise ValueError(f"A course can have at most {MAX_COMPONENTS} components.")
+        normalised: list[dict[str, Any]] = []
+        seen: set[str] = set()
         for comp in components_spec:
-            rule_type = comp.get("rule_type", "all_weighted")
-            if rule_type not in VALID_RULE_TYPES:
-                raise ValueError(f"Invalid rule_type: {rule_type}")
-            if float(comp.get("total_weight", 0)) <= 0:
-                raise ValueError("Component weight must be positive.")
-            if not str(comp.get("name") or "").strip():
+            if not isinstance(comp, dict):
+                raise ValueError("Each component needs a name, rule, items and weight.")
+            name = str(comp.get("name") or "").strip()
+            if not name:
                 raise ValueError("Each component needs a name.")
+            if len(name) > 80:
+                raise ValueError(f"Component name '{name[:20]}...' is too long (80 characters max).")
+            if name.lower() in seen:
+                raise ValueError(f"Two components are both called '{name}'. Give each a different name.")
+            seen.add(name.lower())
+            config = validate_component_config(
+                comp.get("rule_type", "all_weighted"),
+                comp.get("rule_param"),
+                comp.get("expected_count") if comp.get("expected_count") not in (None, "") else 1,
+                comp.get("total_weight"),
+                name,
+            )
+            normalised.append({**comp, **config, "name": name})
+        total = existing_weight + sum(c["total_weight"] for c in normalised)
+        if total > COURSE_WEIGHT_LIMIT + 1e-6:
+            raise ValueError(
+                f"Component weights add up to {total:g} points; a course's total can't exceed {COURSE_WEIGHT_LIMIT:g}."
+            )
+        return normalised
+
+    def _insert_components(conn, course_id: int, components_spec: list[dict[str, Any]], seed_pending: bool, start_sort: int = 0, existing_weight: float = 0.0) -> None:
+        components_spec = _validate_policy(components_spec, existing_weight)
         for sort_idx, comp in enumerate(components_spec, start=start_sort + 1):
-            expected_count = max(1, int(comp.get("expected_count") or 1))
-            rule_type = comp.get("rule_type", "all_weighted")
-            rule_param = int(comp.get("rule_param") or 0)
-            if rule_type == "best_n" and rule_param < 1:
-                rule_param = 1
+            expected_count = comp["expected_count"]
+            rule_type = comp["rule_type"]
+            rule_param = comp["rule_param"]
             comp_id = conn.insert(
                 """
                 INSERT INTO components (course_id, name, rule_type, rule_param, expected_count, total_weight, sort_order)
@@ -278,20 +359,20 @@ def create_app(
                 """,
                 (
                     course_id,
-                    comp["name"].strip(),
+                    comp["name"],
                     rule_type,
                     rule_param,
                     expected_count,
-                    float(comp["total_weight"]),
+                    comp["total_weight"],
                     sort_idx,
                 ),
             )
             # Seed placeholder pending assessments if requested from template
             if seed_pending or comp.get("seed_pending"):
-                singular = _singular(comp["name"].strip())
+                singular = _singular(comp["name"])
                 for slot in range(1, expected_count + 1):
                     title = (
-                        f"{singular} {slot}" if expected_count > 1 else comp["name"].strip()
+                        f"{singular} {slot}" if expected_count > 1 else comp["name"]
                     )
                     conn.execute(
                         "INSERT INTO assessments (component_id, title, score, maximum, status, sort_order) VALUES (?, ?, NULL, 100.0, 'pending', ?)",
@@ -438,6 +519,8 @@ def create_app(
         full_name = (payload.get("full_name") or "").strip()
         password = payload.get("password") or ""
 
+        if payload.get("accept_terms") is not True:
+            return jsonify({"error": "You need to agree to the Terms & Conditions to create an account."}), 400
         if not full_name or len(full_name) > 120:
             return jsonify({"error": "Enter your full name."}), 400
         if not EMAIL_RE.match(email) or len(email) > 254:
@@ -457,10 +540,17 @@ def create_app(
 
             user_id = conn.insert(
                 """
-                INSERT INTO users (email, full_name, roll_number, program, password_hash, is_demo, onboarded)
-                VALUES (?, ?, '', '', ?, 0, 0)
+                INSERT INTO users (email, full_name, roll_number, program, password_hash, is_demo, onboarded,
+                                   terms_accepted_at, terms_version)
+                VALUES (?, ?, '', '', ?, 0, 0, ?, ?)
                 """,
-                (email, full_name, generate_password_hash(password)),
+                (
+                    email,
+                    full_name,
+                    generate_password_hash(password),
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    TERMS_VERSION,
+                ),
             )
             conn.commit()
             user_row = _load_user(conn, user_id)
@@ -685,8 +775,10 @@ def create_app(
             for r in rows:
                 item = dict(r)
                 item["components"] = json.loads(item.pop("components_json"))
+                item["is_suggestion"] = True
+                item["disclaimer"] = TEMPLATE_DISCLAIMER
                 templates.append(item)
-            return jsonify({"templates": templates})
+            return jsonify({"templates": templates, "disclaimer": TEMPLATE_DISCLAIMER})
         finally:
             conn.close()
 
@@ -733,6 +825,7 @@ def create_app(
                     "view": "all" if view is None else view,
                     "current_semester": user.get("current_semester"),
                     "semesters": semesters,
+                    "benchmark": build_benchmark(evaluated),
                     "summary": {
                         "course_count": len(evaluated),
                         "pending_count": total_pending,
@@ -771,7 +864,9 @@ def create_app(
                 name = (payload.get("name") or tpl_row["name"]).strip()
                 target_score = float(payload.get("target_score") or tpl_row["target_score"])
                 term = (payload.get("term") or default_term).strip()
-                components_spec = json.loads(tpl_row["components_json"])
+                # Templates are suggestions: the student may submit edited
+                # components; otherwise the template's own are used as-is.
+                components_spec = payload.get("components") or json.loads(tpl_row["components_json"])
             else:
                 code = (payload.get("code") or "").strip()
                 name = (payload.get("name") or "").strip()
@@ -833,12 +928,158 @@ def create_app(
             _insert_components(
                 conn, course_id, components_spec,
                 seed_pending=bool(template_slug), start_sort=len(raw[1]),
+                existing_weight=sum(float(c["total_weight"]) for c, _ in raw[1]),
             )
             conn.commit()
             return jsonify({"course": _evaluate(conn, fetch_single_course_raw(conn, user_id, course_id))}), 201
         except (TypeError, ValueError, KeyError) as exc:
             conn.rollback()
             return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
+    def _course_totals(conn, user_id: int, course_id: int) -> dict[str, Any] | None:
+        raw = fetch_single_course_raw(conn, user_id, course_id)
+        try:
+            ev = evaluate_course(*raw)
+        except ValueError:
+            return None
+        return {
+            "earned_display": ev["earned_display"],
+            "completed_weight": ev["completed_weight"],
+            "configured_weight": ev["configured_weight"],
+            "current_pace_pct": ev["current_pace_pct"],
+        }
+
+    @app.put("/api/courses/<int:course_id>/policy")
+    @login_required
+    def replace_policy(course_id: int):
+        """Edit a course's grading policy in place.
+
+        Body: {"components": [{"id"?: int, "name", "rule_type", "rule_param",
+        "expected_count", "total_weight", "seed_pending"?: bool}, ...],
+        "confirm_remove": [component ids whose recorded items may be deleted]}
+
+        Components with an id are updated (their assessments and marks are
+        kept); components without an id are added; components left out are
+        removed, but only after explicit confirmation if they hold items.
+        The engine then recalculates everything from the stored marks.
+        """
+        user_id = session["user_id"]
+        payload = request.get_json(silent=True) or {}
+        conn = _conn()
+        try:
+            raw = fetch_single_course_raw(conn, user_id, course_id)
+            if not raw:
+                return jsonify({"error": "Course not found."}), 404
+            existing = {comp["id"]: (comp, items) for comp, items in raw[1]}
+            specs = _validate_policy(payload.get("components"))
+
+            kept_ids: set[int] = set()
+            for spec in specs:
+                if spec.get("id") in (None, ""):
+                    continue
+                try:
+                    comp_id = int(spec["id"])
+                except (TypeError, ValueError):
+                    return jsonify({"error": "Unknown component in this course."}), 400
+                if comp_id not in existing or comp_id in kept_ids:
+                    return jsonify({"error": "Unknown component in this course."}), 400
+                kept_ids.add(comp_id)
+                spec["id"] = comp_id
+                item_count = len(existing[comp_id][1])
+                if spec["expected_count"] < item_count:
+                    return jsonify(
+                        {
+                            "error": (
+                                f"{spec['name']} already has {item_count} items recorded. Set Total Items (N) "
+                                f"to at least {item_count}, or delete items from the breakdown first."
+                            )
+                        }
+                    ), 400
+
+            confirmed = {int(x) for x in (payload.get("confirm_remove") or []) if str(x).isdigit()}
+            removed = [cid for cid in existing if cid not in kept_ids]
+            unconfirmed = [
+                {
+                    "id": cid,
+                    "name": existing[cid][0]["name"],
+                    "item_count": len(existing[cid][1]),
+                    "graded_count": sum(1 for i in existing[cid][1] if i.get("status") == "graded"),
+                }
+                for cid in removed
+                if existing[cid][1] and cid not in confirmed
+            ]
+            if unconfirmed:
+                names = ", ".join(f"{u['name']} ({u['item_count']} items)" for u in unconfirmed)
+                return jsonify(
+                    {
+                        "error": f"Removing {names} would delete their recorded items. Confirm to continue.",
+                        "needs_confirmation": unconfirmed,
+                    }
+                ), 409
+
+            before = _course_totals(conn, user_id, course_id)
+            for cid in removed:
+                conn.execute("DELETE FROM components WHERE id = ? AND course_id = ?", (cid, course_id))
+            new_specs: list[dict[str, Any]] = []
+            for sort_idx, spec in enumerate(specs, start=1):
+                if spec.get("id") is None or spec.get("id") == "":
+                    new_specs.append({**spec, "_sort": sort_idx})
+                    continue
+                conn.execute(
+                    """
+                    UPDATE components
+                    SET name = ?, rule_type = ?, rule_param = ?, expected_count = ?, total_weight = ?, sort_order = ?
+                    WHERE id = ? AND course_id = ?
+                    """,
+                    (
+                        spec["name"], spec["rule_type"], spec["rule_param"], spec["expected_count"],
+                        spec["total_weight"], sort_idx, spec["id"], course_id,
+                    ),
+                )
+            for spec in new_specs:
+                _insert_components(conn, course_id, [spec], seed_pending=False, start_sort=spec["_sort"] - 1)
+            conn.commit()
+            after = _course_totals(conn, user_id, course_id)
+            return jsonify(
+                {
+                    "course": _evaluate(conn, fetch_single_course_raw(conn, user_id, course_id)),
+                    "before": before,
+                    "after": after,
+                    "removed": len(removed),
+                    "added": len(new_specs),
+                    "updated": len(kept_ids),
+                }
+            )
+        except (TypeError, ValueError, KeyError) as exc:
+            conn.rollback()
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
+    @app.get("/api/benchmark")
+    @login_required
+    def get_benchmark():
+        """Historical Benchmark for one semester (default: current semester)."""
+        user_id = session["user_id"]
+        conn = _conn()
+        try:
+            user = _load_user(conn, user_id)
+            requested = (request.args.get("semester") or "").strip().lower()
+            if requested == "all":
+                view: int | str | None = None
+            elif requested == "none":
+                view = "none"
+            elif requested:
+                try:
+                    view = _parse_int(requested, "Semester", 1, MAX_SEMESTER, allow_none=False)
+                except ValueError as exc:
+                    return jsonify({"error": str(exc)}), 400
+            else:
+                view = user.get("current_semester")
+            evaluated = [_evaluate(conn, raw) for raw in fetch_user_courses_raw(conn, user_id, view)]
+            return jsonify({"view": "all" if view is None else view, "benchmark": build_benchmark(evaluated)})
         finally:
             conn.close()
 
@@ -1025,7 +1266,7 @@ def create_app(
         try:
             owner_row = conn.execute(
                 """
-                SELECT comp.id, comp.course_id
+                SELECT comp.id, comp.course_id, comp.name, comp.expected_count
                 FROM components comp
                 JOIN courses c ON c.id = comp.course_id
                 WHERE comp.id = ? AND c.user_id = ?
@@ -1034,7 +1275,6 @@ def create_app(
             ).fetchone()
             if not owner_row:
                 return jsonify({"error": "Component not found."}), 404
-
             title = (payload.get("title") or "").strip()
             if not title:
                 return jsonify({"error": "Assessment title is required."}), 400
@@ -1048,6 +1288,21 @@ def create_app(
             )
             due_label = (payload.get("due_label") or "").strip() or None
             validate_assessment_values(score, maximum, status)
+
+            item_count = conn.execute(
+                "SELECT COUNT(*) AS n FROM assessments WHERE component_id = ?", (component_id,)
+            ).fetchone()["n"]
+            if item_count >= int(owner_row["expected_count"]):
+                # More items than the policy's N would silently change how the
+                # rule counts (e.g. drop more than K). Ask for a policy edit.
+                return jsonify(
+                    {
+                        "error": (
+                            f"{owner_row['name']} already has all {owner_row['expected_count']} items its policy expects. "
+                            "Use Edit Policy to raise Total Items (N) first."
+                        )
+                    }
+                ), 400
 
             max_sort = conn.execute(
                 "SELECT COALESCE(MAX(sort_order), 0) AS max_sort FROM assessments WHERE component_id = ?",

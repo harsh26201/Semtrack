@@ -25,6 +25,7 @@ USER_COLUMNS = [
     "email", "full_name", "roll_number", "program", "password_hash",
     "share_anonymous_templates", "allow_advisor_preview", "is_demo",
     "institution_id", "institution_name", "batch_year", "current_semester", "onboarded",
+    "terms_accepted_at", "terms_version",
 ]
 COURSE_COLUMNS = [
     "code", "name", "term", "target_score", "total_scale", "semester_no",
@@ -32,7 +33,7 @@ COURSE_COLUMNS = [
 ]
 COMPONENT_COLUMNS = ["name", "rule_type", "rule_param", "expected_count", "total_weight", "sort_order"]
 ASSESSMENT_COLUMNS = ["title", "score", "maximum", "item_weight", "status", "due_label", "sort_order"]
-DISTRIBUTION_COLUMNS = ["cohort_label", "source_note", "bands_json", "updated_at"]
+DISTRIBUTION_COLUMNS = ["cohort_label", "source_note", "bands_json", "updated_at", "is_synthetic"]
 
 
 def _insert(conn, table: str, columns: list[str], row: dict[str, Any], extra: dict[str, Any]) -> int:

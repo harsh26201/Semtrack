@@ -61,6 +61,10 @@
           <span>Password (at least 8 characters)</span>
           <input type="password" name="password" placeholder="Create password" autocomplete="new-password" required minlength="8" />
         </label>
+        <label class="terms-check">
+          <input type="checkbox" name="accept_terms" id="register-terms" required />
+          <span>I agree to the <button type="button" class="link-btn" id="btn-open-terms">Terms &amp; Conditions</button></span>
+        </label>
         <p class="form-hint">You'll pick your college and semester next.</p>
         <p id="register-error" class="form-error hidden"></p>
         <button type="submit" class="btn btn-primary btn-full">Create Account</button>
@@ -98,7 +102,6 @@
           <button type="button" id="btn-reset-demo" class="btn btn-ghost hidden">Reset Sample</button>
           <button type="button" id="btn-import-courses" class="btn btn-outline hidden">Import Courses</button>
           <button type="button" id="btn-add-course" class="btn btn-outline">Add Course</button>
-          <button type="button" id="btn-add-marks" class="btn btn-primary">Add Marks</button>
           <button type="button" id="btn-logout" class="btn btn-ghost">Sign Out</button>
         </nav>
       </div>
@@ -132,12 +135,25 @@
         </div>
       </section>
 
+      <!-- Historical Benchmark (semester level) -->
+      <section id="benchmark-card" class="card benchmark-card hidden" aria-labelledby="benchmark-title">
+        <div class="card-header-row">
+          <div>
+            <span class="eyebrow">Historical Benchmark</span>
+            <h3 id="benchmark-title">Previous cohort vs. current pace</h3>
+          </div>
+        </div>
+        <p id="benchmark-synthetic" class="synthetic-banner hidden" role="note">Synthetic demo data — not actual student results</p>
+        <div id="benchmark-body"></div>
+      </section>
+
       <!-- Selected Course Detail Workspace -->
       <section id="course-setup" class="card setup-card hidden">
-        <span class="eyebrow">Grading policy needed</span>
+        <span class="eyebrow" id="setup-eyebrow">Grading policy needed</span>
         <h3 id="setup-course-title">Course</h3>
         <p id="setup-course-meta" class="muted-text"></p>
-        <p>SemTrack never guesses weightages. Enter the assessment components and weights from your course outline, or use a matching template.</p>
+        <p id="setup-course-text">SemTrack doesn't take grading weights from course directories such as TechTree; they can be wrong or differ between offerings. Add your own components (quizzes, labs, assignments, exams, projects or anything else) and weights from your course outline.</p>
+        <p id="setup-policy-error" class="form-error hidden"></p>
         <div class="empty-actions">
           <button type="button" id="btn-setup-policy" class="btn btn-primary">Set Up Grading</button>
           <button type="button" id="btn-setup-delete" class="btn btn-danger-ghost">Remove Course</button>
@@ -188,15 +204,17 @@
                 <span class="eyebrow">Weighted Trend</span>
                 <h3 id="chart-title">Weighted assessment trend</h3>
               </div>
-              <div class="chart-legend">
-                <span class="legend-item"><span class="legend-dot legend-keep"></span> Kept</span>
-                <span class="legend-item"><span class="legend-dot legend-drop"></span> Dropped</span>
-              </div>
+              <label class="chart-select-wrap">
+                <span class="sr-only">Show</span>
+                <select id="chart-component-select" aria-label="Choose what the chart shows"></select>
+              </label>
             </div>
+            <div class="chart-legend" id="chart-legend"></div>
             <div class="chart-wrap">
-              <canvas id="trend-chart"></canvas>
+              <canvas id="trend-chart" aria-label="Weighted marks chart" role="img"></canvas>
             </div>
             <p id="chart-caption" class="chart-caption"></p>
+            <p id="chart-summary" class="chart-summary"></p>
           </article>
         </div>
 
@@ -219,6 +237,7 @@
             <button type="button" class="ws-tab" data-ws-tab="simulator">What-If Simulator</button>
           </div>
           <div class="workspace-meta-actions">
+            <button type="button" id="btn-edit-policy" class="btn btn-sm btn-outline">Edit Policy / Weights</button>
             <button type="button" id="btn-toggle-trail" class="btn btn-sm btn-outline">Show Calculation Trail</button>
             <button type="button" id="btn-move-course" class="btn btn-sm btn-outline">Move</button>
             <button type="button" id="btn-delete-course" class="btn btn-sm btn-danger-ghost">Remove Course</button>
@@ -337,65 +356,52 @@
     </div>
   </div>
 
-  <!-- MODAL: ADD COURSE / TEMPLATE -->
-  <div id="modal-course" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <!-- MODAL: ADD COURSE / SET UP OR EDIT A GRADING POLICY -->
+  <div id="modal-course" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-course-title">
     <div class="modal-card modal-card-lg">
       <div class="modal-header">
-        <h3 id="modal-course-title">Add Course &amp; Grading Policy</h3>
+        <h3 id="modal-course-title">Add Course</h3>
         <button type="button" class="modal-close" data-close-modal="modal-course" aria-label="Close">&times;</button>
       </div>
 
-      <div class="segmented-tabs" role="tablist">
-        <button type="button" class="course-mode-tab active" data-course-mode="template">Course Template</button>
-        <button type="button" class="course-mode-tab" data-course-mode="custom">Custom Policy</button>
-      </div>
-
-      <form id="template-course-form" class="modal-form">
-        <div id="templates-grid" class="templates-grid"></div>
-        <div class="form-row-2" id="tpl-overrides">
-          <label>
-            <span>Course Name (optional override)</span>
-            <input type="text" id="tpl-name" placeholder="Use template name" />
-          </label>
-          <label>
-            <span>Target Score (/100)</span>
-            <input type="number" id="tpl-target" min="1" max="100" value="80" />
-          </label>
-        </div>
-        <p id="tpl-course-error" class="form-error hidden"></p>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" data-close-modal="modal-course">Cancel</button>
-          <button type="submit" class="btn btn-primary">Add Course</button>
-        </div>
-      </form>
-
-      <form id="custom-course-form" class="modal-form hidden">
-        <div class="form-row-3" id="custom-course-fields">
+      <form id="course-form" class="modal-form" novalidate>
+        <div class="form-row-3" id="course-fields">
           <label>
             <span>Course Code</span>
-            <input type="text" id="custom-code" placeholder="CSE201" required />
+            <input type="text" id="course-code" maxlength="20" placeholder="CSE201" />
           </label>
           <label>
             <span>Course Name</span>
-            <input type="text" id="custom-name" placeholder="Advanced Programming" required />
+            <input type="text" id="course-name" maxlength="150" placeholder="Advanced Programming" />
           </label>
           <label>
             <span>Target (/100)</span>
-            <input type="number" id="custom-target" min="1" max="100" value="80" required />
+            <input type="number" id="course-target" min="1" max="100" value="80" />
           </label>
         </div>
 
-        <div class="custom-comps-head">
-          <span>Assessment Components</span>
-          <span id="custom-weight-sum" class="badge">Total: 100 pts</span>
+        <div id="policy-template-wrap">
+          <label>
+            <span>Starting point (optional)</span>
+            <select id="policy-template"></select>
+          </label>
+          <p id="policy-template-note" class="form-hint"></p>
         </div>
-        <div id="custom-components-list" class="custom-comps-list"></div>
-        <button type="button" id="btn-add-custom-comp" class="btn btn-sm btn-outline">Add Component</button>
 
-        <p id="custom-course-error" class="form-error hidden"></p>
+        <p id="policy-edit-note" class="form-hint hidden">Your recorded marks are kept. After you save, every total, KEEP/DROP decision and target is recalculated with the new policy.</p>
+
+        <div class="custom-comps-head">
+          <span>Assessment components</span>
+          <span id="policy-weight-sum" class="badge">Total: 0 / 100 pts</span>
+        </div>
+        <p class="form-hint">For example quizzes, labs, assignments, midsem, endsem or projects: add whatever your course outline lists. <strong>Best K of N</strong> counts your K highest items. <strong>Drop lowest K</strong> ignores your K lowest of N. <strong>All items count</strong> splits the weight equally across N items.</p>
+        <div id="policy-rows" class="policy-rows"></div>
+        <button type="button" id="btn-add-policy-row" class="btn btn-sm btn-outline">Add Component</button>
+
+        <p id="policy-error" class="form-error hidden" role="alert"></p>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="modal-course">Cancel</button>
-          <button type="submit" class="btn btn-primary">Create Course</button>
+          <button type="submit" class="btn btn-primary" id="policy-submit">Create Course</button>
         </div>
       </form>
     </div>
@@ -517,7 +523,7 @@
         <button type="button" class="modal-close" data-close-modal="modal-distribution" aria-label="Close">&times;</button>
       </div>
       <form id="dist-form" class="modal-form">
-        <p class="form-hint">Enter a previous offering's grade cutoffs (minimum total out of 100 for each grade). If you also know how many students got each grade, add the counts to see a percentile range. Cutoffs alone show only which grade band you would fall in. Only you can see this data.</p>
+        <p class="form-hint">Enter a previous offering's grade cutoffs (minimum total out of 100 for each grade). If you also know how many students got each grade, add the counts to see a percentile range. Cutoffs alone show only which grade band you would fall in. Add grade points only from your institution's published grading scheme. Only you can see this data.</p>
         <div class="form-row-2">
           <label>
             <span>Cohort</span>
@@ -528,7 +534,7 @@
             <input type="text" id="dist-source" maxlength="300" placeholder="e.g. instructor's grade announcement" />
           </label>
         </div>
-        <div class="dist-head"><span>Grade</span><span>Minimum score (/100)</span><span>Students (optional)</span><span></span></div>
+        <div class="dist-head"><span>Grade</span><span>Minimum score (/100)</span><span>Students (optional)</span><span>Grade points (optional)</span><span></span></div>
         <div id="dist-rows" class="dist-rows"></div>
         <button type="button" id="btn-dist-add-row" class="btn btn-sm btn-outline">Add Grade</button>
         <p id="dist-error" class="form-error hidden"></p>
@@ -538,6 +544,38 @@
           <button type="submit" class="btn btn-primary">Save</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: TERMS & CONDITIONS -->
+  <div id="modal-terms" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="terms-title">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h3 id="terms-title">Terms &amp; Conditions</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-terms" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-form terms-body">
+        <p class="form-hint">Version 9 December 2026</p>
+        <h4>1. What SemTrack is</h4>
+        <p>SemTrack is a student-built tool for tracking your own courses, marks and targets. It is not an official record of your institution, and nothing in it replaces your institution's grades, transcripts or announcements.</p>
+        <h4>2. Your account and where your data is stored</h4>
+        <p>Your courses, grading policies, marks, targets, profile details (including an optional roll number) and any historical grade slabs you enter are linked to your account and stored in the database the service is configured to use. On the hosted website this is a shared central database, so you see the same records on every device you sign in from. Your password is stored only as a salted hash.</p>
+        <h4>3. Privacy</h4>
+        <p>Your records are private by default: they are returned only to you while you are signed in. SemTrack has no feature that shares your records with other students, faculty or advisors. The two sharing preferences on the Privacy screen are saved, but no sharing feature uses them yet. Operators of the service with access to its database can technically see stored data.</p>
+        <h4>4. How results are calculated</h4>
+        <p>Totals, KEEP/DROP decisions, required averages and projections are calculated with fixed, deterministic rules from the grading policy and marks you enter. No AI is used. Results are only as accurate as what you enter, and your course's official policy always takes precedence.</p>
+        <h4>5. Course information and grading policies</h4>
+        <p>Course names, codes and credits can be imported from a public course directory (for IIIT-Delhi, TechTree). Grading weights are never imported: you set your own. Built-in templates are optional starting points, not official policies.</p>
+        <h4>6. Historical comparison</h4>
+        <p>Historical benchmarks use only grade cutoffs and counts that you enter for a course. They are private to you, are estimates, and are not official grades, SGPA or CGPA. Sample accounts show clearly labelled synthetic data.</p>
+        <h4>7. Sample accounts</h4>
+        <p>Sample (demo) accounts contain invented data and are kept separate from real student accounts.</p>
+        <h4>8. Your responsibilities</h4>
+        <p>Use your own account, keep your password private, and don't enter other people's personal data. You can remove any course and its marks at any time.</p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-primary" data-close-modal="modal-terms">Close</button>
+        </div>
+      </div>
     </div>
   </div>
 

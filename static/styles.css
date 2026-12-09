@@ -113,8 +113,7 @@ body {
   border: 1px solid var(--border);
 }
 
-.auth-tab,
-.course-mode-tab {
+.auth-tab {
   border: none;
   background: transparent;
   padding: 7px 12px;
@@ -126,8 +125,7 @@ body {
   cursor: pointer;
 }
 
-.auth-tab.active,
-.course-mode-tab.active {
+.auth-tab.active {
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-sm);
@@ -1088,56 +1086,12 @@ input[type="range"] {
   border-radius: var(--radius-sm);
 }
 
-.templates-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.template-card {
-  text-align: left;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: var(--radius-md);
-  padding: 12px;
-  cursor: pointer;
-}
-
-.template-card.selected {
-  border-color: var(--navy);
-  box-shadow: 0 0 0 1px var(--navy);
-  background: var(--navy-soft);
-}
-
-.template-card strong {
-  display: block;
-  font-size: 0.9rem;
-}
-
-.template-card p {
-  margin: 4px 0 0;
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-
 .custom-comps-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   font-weight: 600;
   font-size: 0.86rem;
-}
-
-.custom-comps-list {
-  display: grid;
-  gap: 8px;
-}
-
-.custom-comp-row {
-  display: grid;
-  grid-template-columns: 1.4fr 1.1fr 72px 72px 76px auto;
-  gap: 6px;
-  align-items: center;
 }
 
 .privacy-callout {
@@ -1206,10 +1160,8 @@ input[type="range"] {
 
 @media (max-width: 900px) {
   .dashboard-duo,
-  .templates-grid,
   .sim-item-row,
-  .sim-hyp-row,
-  .custom-comp-row {
+  .sim-hyp-row {
     grid-template-columns: 1fr;
   }
 }
@@ -1420,7 +1372,7 @@ input[type="search"] {
 .dist-head,
 .dist-row {
   display: grid;
-  grid-template-columns: 1fr 1.4fr 1.4fr auto;
+  grid-template-columns: 1fr 1.3fr 1.3fr 1.3fr 32px;
   gap: 10px;
   align-items: center;
 }
@@ -1453,6 +1405,219 @@ input[type="search"] {
     justify-self: start;
   }
   .semester-heading select {
+    width: 100%;
+  }
+}
+
+/* ── Second pass: terms, policy builder, chart filter, benchmark ───────── */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.terms-check {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.terms-check input {
+  width: auto;
+  margin-top: 3px;
+}
+
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--navy);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.terms-body h4 {
+  margin: 14px 0 4px;
+  font-size: 0.92rem;
+}
+
+.terms-body p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.synthetic-banner {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--amber-bar);
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.policy-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.policy-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)) 28px;
+  gap: 8px 10px;
+  align-items: end;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.policy-row .pf {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.policy-row .pf span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: none;
+}
+
+.policy-row .pf input,
+.policy-row .pf select {
+  width: 100%;
+  min-width: 0;
+}
+
+.policy-row .pf-disabled input {
+  background: var(--border);
+  color: var(--muted);
+}
+
+.policy-row .policy-remove {
+  align-self: end;
+  margin-bottom: 4px;
+}
+
+.policy-row-help,
+.policy-row-items {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.policy-row-help.is-error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.policy-row-items {
+  color: var(--emerald);
+}
+
+.structure-note {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.structure-short,
+.structure-over {
+  color: var(--amber-text);
+}
+
+.chart-select-wrap select {
+  max-width: 220px;
+}
+
+.chart-legend:empty {
+  display: none;
+}
+
+.chart-summary {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+
+.benchmark-card {
+  margin-bottom: 20px;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.benchmark-table td small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.benchmark-estimate {
+  margin: 12px 0 6px;
+  font-size: 0.88rem;
+}
+
+.benchmark-ref {
+  margin-top: 8px;
+  font-size: 0.85rem;
+}
+
+.benchmark-ref summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.row-current td {
+  background: var(--navy-soft);
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .policy-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .policy-row .pf-name {
+    grid-column: 1 / -1;
+  }
+  .policy-row .policy-remove {
+    grid-column: 2;
+    justify-self: end;
+  }
+}
+
+@media (max-width: 720px) {
+  .dist-head {
+    display: none;
+  }
+  .dist-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .chart-select-wrap,
+  .chart-select-wrap select {
+    max-width: 100%;
     width: 100%;
   }
 }

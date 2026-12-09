@@ -9,14 +9,18 @@ const state = {
   activeTab: "rules",
   showTrail: false,
   chartInstance: null,
-  selectedTemplateSlug: null,
-  customComponents: [],
+  policyMode: "create", // "create" | "setup" | "edit"
+  policyCourseId: null,
+  policyRows: [],
+  policyConfirmRemove: [],
+  chartSelection: {}, // courseId -> "all" | component id
+  chartView: null,
+  benchmark: null,
   simOverrides: {},
   csrf: "",
   institutions: [],
   view: null, // null = server default (current semester); number | "none" | "all"
   semesters: [],
-  courseSetupId: null, // when set, the course modal configures an existing course
   importData: null,
   importSelected: new Set(),
   distRows: [],
@@ -137,6 +141,7 @@ async function loadDashboard() {
   state.view = data.view;
   state.semesters = data.semesters || [];
   state.courses = data.courses || [];
+  state.benchmark = data.benchmark || null;
   renderSemesterSelect(data);
   if (!state.courses.some((c) => c.id === state.selectedCourseId)) {
     state.selectedCourseId = state.courses[0]?.id ?? null;
@@ -147,9 +152,7 @@ async function loadDashboard() {
 async function loadTemplates() {
   const data = await api("/api/templates");
   state.templates = data.templates || [];
-  if (!state.selectedTemplateSlug && state.templates.length) {
-    state.selectedTemplateSlug = state.templates[0].slug;
-  }
+  state.templateDisclaimer = data.disclaimer || "";
 }
 
 function renderDemoAccounts() {
@@ -211,6 +214,8 @@ function renderDashboard(summary) {
   const workspace = document.getElementById("course-workspace");
   const setupCard = document.getElementById("course-setup");
 
+  renderBenchmark();
+
   if (!state.courses.length) {
     grid.innerHTML = "";
     emptyState.classList.remove("hidden");
@@ -226,7 +231,9 @@ function renderDashboard(summary) {
     .map((c) => {
       const isSelected = c.id === state.selectedCourseId;
       const pct = c.completed_weight > 0 ? Math.min(100, (c.earned_display / c.completed_weight) * 100) : 0;
-      const statusLabel = !c.components.length
+      const statusLabel = c.policy_error
+        ? `<span class="badge badge-danger">Fix grading policy</span>`
+        : !c.components.length
         ? `<span class="badge badge-amber">Set up grading</span>`
         : c.next_due_label
         ? `<span class="badge badge-amber">${escapeHtml(c.next_due_label)}</span>`
@@ -277,6 +284,13 @@ function renderSelectedCourse() {
   if (!course.components.length) {
     workspace.classList.add("hidden");
     setupCard.classList.remove("hidden");
+    const broken = Boolean(course.policy_error);
+    document.getElementById("setup-eyebrow").textContent = broken ? "Grading policy needs fixing" : "Grading policy needed";
+    document.getElementById("setup-course-text").classList.toggle("hidden", broken);
+    const errEl = document.getElementById("setup-policy-error");
+    errEl.textContent = broken ? `${course.policy_error} Your marks are kept; fix the policy to see results again.` : "";
+    errEl.classList.toggle("hidden", !broken);
+    document.getElementById("btn-setup-policy").textContent = broken ? "Fix Grading Policy" : "Set Up Grading";
     document.getElementById("setup-course-title").textContent = `${course.name} (${course.code})`;
     document.getElementById("setup-course-meta").textContent = [
       course.term,
@@ -327,88 +341,141 @@ function renderTargetPlanner(course) {
   document.getElementById("tp-target-slider").value = course.target_score;
 }
 
+const CHART_COLORS = {
+  keep: "#1E3A8A",
+  drop: "#D97706",
+  pending: "#CBD5E1",
+  missed: "#F59E0B",
+};
+
+function legendHtml(items) {
+  return items
+    .map((i) => `<span class="legend-item"><span class="legend-dot" style="background:${i.color}"></span> ${escapeHtml(i.label)}</span>`)
+    .join("");
+}
+
+function chartSelectionFor(course) {
+  const sel = state.chartSelection[course.id];
+  if (sel && sel !== "all" && course.components.some((c) => String(c.id) === String(sel))) return String(sel);
+  return "all";
+}
+
+function overviewChartView(course) {
+  const comps = course.components;
+  const earned = comps.map((c) => Number(c.earned_display));
+  const missed = comps.map((c) => Math.max(0, Number((c.completed_weight - c.earned_display).toFixed(2))));
+  const notGraded = comps.map((c) => Number(c.remaining_weight));
+  return {
+    title: "All components overview",
+    labels: comps.map((c) => c.name),
+    stacked: true,
+    suggestedMax: Math.max(...comps.map((c) => c.total_weight), 1),
+    datasets: [
+      { label: "Earned", data: earned, backgroundColor: CHART_COLORS.keep },
+      { label: "Missed on graded work", data: missed, backgroundColor: CHART_COLORS.missed },
+      { label: "Not graded yet", data: notGraded, backgroundColor: CHART_COLORS.pending },
+    ],
+    legend: [
+      { label: "Earned", color: CHART_COLORS.keep },
+      { label: "Missed on graded work", color: CHART_COLORS.missed },
+      { label: "Not graded yet", color: CHART_COLORS.pending },
+    ],
+    caption: `Each bar is one component's weight: what you earned, what you lost on graded work, and what isn't graded yet.`,
+    summary: `Earned ${fmt2(course.earned_display)} of ${fmtNum(course.completed_weight)} graded points · ${fmtNum(course.remaining_weight)} of ${fmtNum(course.configured_weight)} points not graded yet`,
+    tooltip: (ctx) => {
+      const comp = comps[ctx.dataIndex];
+      return `${ctx.dataset.label}: ${fmt2(ctx.raw)} pts (of ${fmtNum(comp.total_weight)})`;
+    },
+    empty: !comps.length,
+  };
+}
+
+function componentChartView(comp) {
+  const evs = comp.evaluations;
+  return {
+    title: `${comp.name}: weighted items`,
+    labels: evs.map((e) => e.title),
+    stacked: false,
+    suggestedMax: comp.item_weight,
+    datasets: [
+      {
+        label: "Weighted contribution",
+        data: evs.map((e) => (e.status === "graded" ? e.weighted_display : 0)),
+        backgroundColor: evs.map((e) => (e.decision === "DROP" ? CHART_COLORS.drop : e.decision === "PENDING" ? CHART_COLORS.pending : CHART_COLORS.keep)),
+      },
+    ],
+    legend: [
+      { label: "Kept", color: CHART_COLORS.keep },
+      { label: "Dropped", color: CHART_COLORS.drop },
+      { label: "Pending", color: CHART_COLORS.pending },
+    ],
+    caption: evs.length
+      ? `${comp.rule_summary}. Bars show each item's weighted marks (max ${fmtNum(comp.item_weight)} pts each).`
+      : "No items in this component yet. Use Add Item in the grading breakdown.",
+    summary: `Earned ${fmt2(comp.earned_display)} / ${fmtNum(comp.completed_weight)} graded pts · component weight ${fmtNum(comp.total_weight)} pts · ${comp.kept_count} kept, ${comp.dropped_count} dropped, ${comp.pending_count} pending${comp.structure_message ? ` · ${comp.structure_message}` : ""}`,
+    tooltip: (ctx) => {
+      const ev = evs[ctx.dataIndex];
+      if (!ev) return "";
+      if (ev.status === "pending") return `Pending (worth up to ${ev.weight_possible} pts)`;
+      return `${ev.weighted_display.toFixed(2)} / ${ev.weight_possible} pts (raw ${ev.score}/${ev.maximum}) · ${ev.decision}`;
+    },
+    empty: !evs.length,
+  };
+}
+
 function renderChart(course) {
-  // Pick the most informative multi-assessment component (prefer one with KEEP/DROP or multiple items)
-  const multiComp =
-    course.components.find((comp) => comp.evaluations.some((e) => e.decision === "DROP")) ||
-    course.components.find((comp) => comp.evaluations.length > 1) ||
-    course.components[0];
+  const select = document.getElementById("chart-component-select");
+  const selection = chartSelectionFor(course);
+  select.innerHTML =
+    `<option value="all">All components overview</option>` +
+    course.components.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+  select.value = selection;
 
-  const titleEl = document.getElementById("chart-title");
-  const captionEl = document.getElementById("chart-caption");
-  const canvas = document.getElementById("trend-chart");
+  const comp = selection === "all" ? null : course.components.find((c) => String(c.id) === selection);
+  const view = comp ? componentChartView(comp) : overviewChartView(course);
+  state.chartView = view;
 
-  if (!multiComp || !multiComp.evaluations.length) {
-    titleEl.textContent = "Assessment trend";
-    captionEl.textContent = "Add marks to visualize weighted contributions.";
-    if (state.chartInstance) {
-      state.chartInstance.destroy();
-      state.chartInstance = null;
-    }
-    return;
-  }
-
-  titleEl.textContent = `Weighted ${multiComp.name.toLowerCase()} trend`;
-  captionEl.textContent = `${multiComp.rule_summary} · Earned ${fmt2(multiComp.earned_display)} / ${fmtNum(multiComp.total_weight)} pts`;
-
-  const labels = multiComp.evaluations.map((ev) => ev.title);
-  const values = multiComp.evaluations.map((ev) =>
-    ev.status === "graded" ? ev.weighted_display : 0
-  );
-  const colors = multiComp.evaluations.map((ev) => {
-    if (ev.decision === "DROP") return "#D97706";
-    if (ev.decision === "PENDING") return "#CBD5E1";
-    return "#1E3A8A";
-  });
+  document.getElementById("chart-title").textContent = view.title;
+  document.getElementById("chart-legend").innerHTML = legendHtml(view.legend);
+  document.getElementById("chart-caption").textContent = view.caption;
+  document.getElementById("chart-summary").textContent = view.summary;
 
   if (typeof Chart === "undefined") {
-    captionEl.textContent += " (Chart library unavailable)";
+    document.getElementById("chart-caption").textContent += " (Chart library unavailable.)";
     return;
   }
-
-  if (state.chartInstance) {
-    state.chartInstance.destroy();
+  const datasets = view.datasets.map((d) => ({ ...d, borderRadius: 6, maxBarThickness: 48 }));
+  const chart = state.chartInstance;
+  if (chart) {
+    // Reuse the one chart instance: swap data and the options that differ.
+    chart.data.labels = view.labels;
+    chart.data.datasets = datasets;
+    chart.options.scales.x.stacked = view.stacked;
+    chart.options.scales.y.stacked = view.stacked;
+    chart.options.scales.y.suggestedMax = view.suggestedMax;
+    chart.update();
+    return;
   }
-
-  state.chartInstance = new Chart(canvas, {
+  state.chartInstance = new Chart(document.getElementById("trend-chart"), {
     type: "bar",
-    data: {
-      labels,
-      datasets: [
-        {
-          label: "Weighted Contribution",
-          data: values,
-          backgroundColor: colors,
-          borderRadius: 8,
-          maxBarThickness: 48,
-        },
-      ],
-    },
+    data: { labels: view.labels, datasets },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
         legend: { display: false },
-        tooltip: {
-          callbacks: {
-            label: (ctx) => {
-              const ev = multiComp.evaluations[ctx.dataIndex];
-              if (ev.status === "pending") {
-                return `Pending (max weight ${ev.weight_possible} pts)`;
-              }
-              return `${ev.weighted_display.toFixed(2)} / ${ev.weight_possible} pts (Raw ${ev.score}/${ev.maximum}) · ${ev.decision}`;
-            },
-          },
-        },
+        tooltip: { callbacks: { label: (ctx) => (state.chartView ? state.chartView.tooltip(ctx) : "") } },
       },
       scales: {
         y: {
           beginAtZero: true,
-          suggestedMax: multiComp.item_weight,
+          stacked: view.stacked,
+          suggestedMax: view.suggestedMax,
           grid: { color: "#E2E8F0" },
           ticks: { font: { family: "JetBrains Mono", size: 11 } },
         },
         x: {
+          stacked: view.stacked,
           grid: { display: false },
           ticks: { font: { family: "Inter", weight: "600", size: 11 } },
         },
@@ -478,10 +545,13 @@ function renderComponentsBreakdown(course) {
             <div class="component-title-wrap">
               <h4>${escapeHtml(comp.name)}</h4>
               <span class="rule-pill">Policy: ${escapeHtml(comp.rule_summary)}</span>
+              ${comp.structure_message ? `<span class="structure-note structure-${escapeHtml(comp.structure_status)}">${escapeHtml(comp.structure_message)}</span>` : ""}
             </div>
             <div class="component-score-box">
               <span class="comp-earned">${fmt2(comp.earned_display)} / ${fmtNum(comp.total_weight)}</span>
-              <button type="button" class="btn btn-sm btn-outline" data-add-to-comp="${comp.id}">Add Item</button>
+              ${comp.created_count >= comp.expected_count
+                ? `<button type="button" class="btn btn-sm btn-outline" data-full-comp="${comp.id}" title="Every item this policy expects is added. Edit Policy to raise Total Items (N).">${comp.expected_count === 1 ? "Item added" : `All ${comp.expected_count} added`}</button>`
+                : `<button type="button" class="btn btn-sm btn-outline" data-add-to-comp="${comp.id}">Add Item</button>`}
             </div>
           </div>
           <table class="rules-table">
@@ -509,6 +579,13 @@ function renderComponentsBreakdown(course) {
     );
   });
 
+  container.querySelectorAll("[data-full-comp]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      showToast("This component already has every item its policy expects. Raise Total Items (N) here to add more.");
+      openCourseModal(course, { mode: "edit" });
+    });
+  });
+
   container.querySelectorAll("[data-edit-assessment]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const assessmentId = Number(btn.dataset.editAssessment);
@@ -524,6 +601,7 @@ function renderComponentsBreakdown(course) {
   container.querySelectorAll("[data-delete-assessment]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = Number(btn.dataset.deleteAssessment);
+      if (!confirm("Delete this item and its marks? The component is recalculated without it.")) return;
       try {
         await api(`/api/assessments/${id}`, { method: "DELETE" });
         await loadDashboard();
@@ -651,6 +729,9 @@ function openMarksModal({ courseId, componentId = null, assessment = null } = {}
   if (activeCourseId && gradable.some((c) => c.id === activeCourseId)) courseSelect.value = String(activeCourseId);
 
   populateMarksComponents(componentId);
+  // Opened from a specific component: keep the item in that course/component.
+  courseSelect.disabled = Boolean(componentId);
+  document.getElementById("marks-component").disabled = Boolean(componentId);
 
   document.getElementById("marks-error").classList.add("hidden");
   if (assessment) {
@@ -735,103 +816,274 @@ function updateMarksPreview() {
   preview.textContent = `Preview: (${score} / ${max}) × ${comp.item_weight} = ${weighted.toFixed(2)} pts`;
 }
 
-function openCourseModal(setupCourse = null) {
-  state.courseSetupId = setupCourse ? setupCourse.id : null;
-  document.getElementById("modal-course-title").textContent = setupCourse
-    ? `Grading policy for ${setupCourse.code}`
-    : "Add Course & Grading Policy";
-  document.getElementById("tpl-overrides").classList.toggle("hidden", Boolean(setupCourse));
-  document.getElementById("custom-course-fields").classList.toggle("hidden", Boolean(setupCourse));
-  ["custom-code", "custom-name", "custom-target"].forEach((id) => {
-    document.getElementById(id).required = !setupCourse;
-  });
-  document.getElementById("tpl-course-error").classList.add("hidden");
-  document.getElementById("custom-course-error").classList.add("hidden");
-  renderTemplatesPicker();
-  if (!state.customComponents.length) {
-    state.customComponents = [
-      { name: "Quizzes", rule_type: "best_n", rule_param: 3, expected_count: 4, total_weight: 20 },
-      { name: "Midsem Exam", rule_type: "all_weighted", rule_param: 0, expected_count: 1, total_weight: 30 },
-      { name: "Endsem Exam", rule_type: "all_weighted", rule_param: 0, expected_count: 1, total_weight: 50 },
-    ];
+// ── Grading policy builder (new course, set up, or edit) ──────────────────
+
+const RULE_OPTIONS = [
+  { value: "all_weighted", label: "All items count" },
+  { value: "best_n", label: "Best K of N" },
+  { value: "drop_lowest", label: "Drop lowest K" },
+];
+
+function blankPolicyRow() {
+  return { id: null, name: "", rule_type: "all_weighted", rule_param: 0, expected_count: 1, total_weight: "", item_count: 0, graded_count: 0 };
+}
+
+function trimNum(n) {
+  return Number.isFinite(n) ? String(Number(n.toFixed(4))) : "—";
+}
+
+function policyRowCheck(row) {
+  // Mirrors rules_engine.validate_component_config so problems show while typing.
+  const name = String(row.name || "").trim() || "This component";
+  const n = Number(row.expected_count);
+  const k = Number(row.rule_param);
+  const w = Number(row.total_weight);
+  if (!String(row.name || "").trim()) return { error: "Give this component a name." };
+  if (row.total_weight === "" || !(w > 0) || w > 100) return { error: `${name}: weight must be more than 0 and at most 100.` };
+  if (!Number.isInteger(n) || n < 1 || n > 50) return { error: `${name}: Total Items (N) must be a whole number from 1 to 50.` };
+  if (row.item_count && n < row.item_count) return { error: `${name}: ${row.item_count} items are already recorded, so N must be at least ${row.item_count}.` };
+  if (row.rule_type === "best_n") {
+    if (!Number.isInteger(k) || k < 1 || k > n) return { error: `${name}: Keep Best (K) must be between 1 and ${n}.` };
+    return { help: `Best ${k} of ${n} count · each kept item is worth ${trimNum(w / k)} pts` };
   }
-  renderCustomComponents();
+  if (row.rule_type === "drop_lowest") {
+    if (!Number.isInteger(k) || k < 0 || k >= n) return { error: `${name}: Drop Lowest (K) must be 0 to ${n - 1}, so at least one item counts.` };
+    return { help: `Keeps ${n - k} of ${n} items (N − K) · each kept item is worth ${trimNum(w / (n - k))} pts` };
+  }
+  return { help: `All ${n} item${n === 1 ? "" : "s"} count · each is worth ${trimNum(w / n)} pts` };
+}
+
+function policyTotal() {
+  return state.policyRows.reduce((acc, r) => acc + (Number(r.total_weight) || 0), 0);
+}
+
+function updatePolicySummary() {
+  const total = Number(policyTotal().toFixed(4));
+  const badge = document.getElementById("policy-weight-sum");
+  let cls = "badge-emerald";
+  let text = `Total: ${trimNum(total)} / 100 pts`;
+  if (total > 100 + 1e-9) {
+    cls = "badge-danger";
+    text += ` (${trimNum(total - 100)} over)`;
+  } else if (Math.abs(total - 100) > 1e-9) {
+    cls = "badge-amber";
+    text += ` (${trimNum(100 - total)} unassigned)`;
+  }
+  badge.textContent = text;
+  badge.className = `badge ${cls}`;
+}
+
+function updatePolicyRowHelp(rowEl, idx) {
+  const check = policyRowCheck(state.policyRows[idx]);
+  const help = rowEl.querySelector("[data-help]");
+  help.textContent = check.error || check.help;
+  help.classList.toggle("is-error", Boolean(check.error));
+}
+
+function renderPolicyRows() {
+  const list = document.getElementById("policy-rows");
+  list.innerHTML = state.policyRows
+    .map((row, idx) => {
+      const kLabel = row.rule_type === "best_n" ? "Keep Best (K)" : row.rule_type === "drop_lowest" ? "Drop Lowest (K)" : "K (not used)";
+      const kMin = row.rule_type === "best_n" ? 1 : 0;
+      return `
+      <div class="policy-row" data-policy-idx="${idx}">
+        <label class="pf pf-name"><span>Component name</span>
+          <input type="text" maxlength="80" value="${escapeHtml(row.name)}" placeholder="e.g. Quizzes" data-field="name" />
+        </label>
+        <label class="pf"><span>Rule</span>
+          <select data-field="rule_type">
+            ${RULE_OPTIONS.map((o) => `<option value="${o.value}" ${row.rule_type === o.value ? "selected" : ""}>${o.label}</option>`).join("")}
+          </select>
+        </label>
+        <label class="pf"><span>Total Items (N)</span>
+          <input type="number" min="${Math.max(1, row.item_count || 0)}" max="50" step="1" value="${escapeHtml(row.expected_count)}" data-field="expected_count" />
+        </label>
+        <label class="pf ${row.rule_type === "all_weighted" ? "pf-disabled" : ""}"><span>${kLabel}</span>
+          <input type="number" min="${kMin}" step="1" value="${row.rule_type === "all_weighted" ? "" : escapeHtml(row.rule_param)}" data-field="rule_param" ${row.rule_type === "all_weighted" ? "disabled" : ""} />
+        </label>
+        <label class="pf"><span>Weight (pts)</span>
+          <input type="number" min="0" max="100" step="0.5" value="${escapeHtml(row.total_weight)}" placeholder="20" data-field="total_weight" />
+        </label>
+        <button type="button" class="icon-btn icon-btn-del policy-remove" data-remove-policy="${idx}" aria-label="Remove ${escapeHtml(row.name || "component")}">&times;</button>
+        <p class="policy-row-help" data-help aria-live="polite"></p>
+        ${row.item_count ? `<p class="policy-row-items">${row.item_count} item${row.item_count === 1 ? "" : "s"} recorded (${row.graded_count} graded). They are kept when you save.</p>` : ""}
+      </div>`;
+    })
+    .join("");
+
+  list.querySelectorAll("[data-policy-idx]").forEach((rowEl) => {
+    const idx = Number(rowEl.dataset.policyIdx);
+    updatePolicyRowHelp(rowEl, idx);
+    rowEl.querySelectorAll("[data-field]").forEach((input) => {
+      const field = input.dataset.field;
+      const handler = () => {
+        const row = state.policyRows[idx];
+        if (field === "name") row.name = input.value;
+        else if (field === "rule_type") {
+          row.rule_type = input.value;
+          if (row.rule_type === "best_n") row.rule_param = Math.max(1, Math.min(Number(row.rule_param) || Number(row.expected_count) || 1, Number(row.expected_count) || 1));
+          if (row.rule_type === "drop_lowest") row.rule_param = Math.min(Number(row.rule_param) || 1, Math.max(0, (Number(row.expected_count) || 1) - 1));
+          if (row.rule_type === "all_weighted") row.rule_param = 0;
+          renderPolicyRows();
+          return;
+        } else row[field] = input.value === "" ? "" : Number(input.value);
+        updatePolicyRowHelp(rowEl, idx);
+        updatePolicySummary();
+      };
+      input.addEventListener(field === "rule_type" ? "change" : "input", handler);
+    });
+  });
+
+  list.querySelectorAll("[data-remove-policy]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.removePolicy);
+      const row = state.policyRows[idx];
+      if (state.policyRows.length <= 1) {
+        showToast("A course needs at least one component.");
+        return;
+      }
+      if (row.id && row.item_count) {
+        const ok = confirm(
+          `Remove ${row.name}? Its ${row.item_count} recorded item${row.item_count === 1 ? "" : "s"} (${row.graded_count} graded) will be deleted when you save. This can't be undone.`
+        );
+        if (!ok) return;
+        state.policyConfirmRemove.push(row.id);
+      }
+      state.policyRows.splice(idx, 1);
+      renderPolicyRows();
+    });
+  });
+  updatePolicySummary();
+}
+
+function renderPolicyTemplateSelect() {
+  const select = document.getElementById("policy-template");
+  select.innerHTML =
+    `<option value="">Blank: build your own policy</option>` +
+    state.templates
+      .map((t) => `<option value="${escapeHtml(t.slug)}">Suggested: ${escapeHtml(t.code)} ${escapeHtml(t.name)}</option>`)
+      .join("");
+  select.value = "";
+  document.getElementById("policy-template-note").textContent =
+    state.templateDisclaimer || "Templates are suggested starting points, not official grading policies.";
+}
+
+function applyPolicyTemplate(slug) {
+  const tpl = state.templates.find((t) => t.slug === slug);
+  if (!tpl) {
+    state.policyRows = [blankPolicyRow()];
+  } else {
+    state.policyRows = tpl.components.map((c) => ({ ...blankPolicyRow(), ...c, id: null }));
+    if (state.policyMode === "create") {
+      const code = document.getElementById("course-code");
+      const name = document.getElementById("course-name");
+      if (!code.value.trim()) code.value = tpl.code;
+      if (!name.value.trim()) name.value = tpl.name;
+      document.getElementById("course-target").value = tpl.target_score;
+    }
+  }
+  renderPolicyRows();
+}
+
+function openCourseModal(course = null, { mode } = {}) {
+  const m = mode || (course ? (course.policy && course.policy.length ? "edit" : "setup") : "create");
+  state.policyMode = m;
+  state.policyCourseId = course ? course.id : null;
+  state.policyConfirmRemove = [];
+  const titles = {
+    create: "Add Course",
+    setup: `Set up grading · ${course?.code || ""}`,
+    edit: `Edit Policy / Weights · ${course?.code || ""}`,
+  };
+  document.getElementById("modal-course-title").textContent = titles[m];
+  document.getElementById("course-fields").classList.toggle("hidden", m !== "create");
+  document.getElementById("policy-template-wrap").classList.toggle("hidden", m === "edit");
+  document.getElementById("policy-edit-note").classList.toggle("hidden", m !== "edit");
+  document.getElementById("policy-submit").textContent = m === "create" ? "Create Course" : "Save Policy";
+  document.getElementById("policy-error").classList.add("hidden");
+  if (m === "create") {
+    document.getElementById("course-code").value = "";
+    document.getElementById("course-name").value = "";
+    document.getElementById("course-target").value = 80;
+  }
+  renderPolicyTemplateSelect();
+  state.policyRows = m === "edit" ? course.policy.map((p) => ({ ...p })) : [blankPolicyRow()];
+  renderPolicyRows();
   openModal("modal-course");
 }
 
-function renderTemplatesPicker() {
-  const grid = document.getElementById("templates-grid");
-  grid.innerHTML = state.templates
-    .map(
-      (tpl) => `
-      <button type="button" class="template-card ${tpl.slug === state.selectedTemplateSlug ? "selected" : ""}" data-tpl-slug="${escapeHtml(tpl.slug)}">
-        <span class="course-code">${escapeHtml(tpl.code)} · ${escapeHtml(tpl.campus)}</span>
-        <strong>${escapeHtml(tpl.name)}</strong>
-        <p>${escapeHtml(tpl.description)}</p>
-      </button>
-    `
-    )
-    .join("");
+async function submitPolicy(e) {
+  e.preventDefault();
+  const errEl = document.getElementById("policy-error");
+  errEl.classList.add("hidden");
+  const showError = (msg) => {
+    errEl.textContent = msg;
+    errEl.classList.remove("hidden");
+  };
+  const mode = state.policyMode;
+  const code = document.getElementById("course-code").value.trim();
+  const name = document.getElementById("course-name").value.trim();
+  const target = Number(document.getElementById("course-target").value);
+  if (mode === "create") {
+    if (!code || !name) return showError("Enter the course code and name.");
+    if (!(target >= 1 && target <= 100)) return showError("Target must be between 1 and 100.");
+  }
+  for (const row of state.policyRows) {
+    const check = policyRowCheck(row);
+    if (check.error) return showError(check.error);
+  }
+  const names = state.policyRows.map((r) => r.name.trim().toLowerCase());
+  if (new Set(names).size !== names.length) return showError("Two components have the same name. Give each a different name.");
+  const total = policyTotal();
+  if (total > 100 + 1e-9) return showError(`Weights add up to ${trimNum(total)} points. A course can total at most 100.`);
+  if (Math.abs(total - 100) > 1e-9 && !confirm(`Weights add up to ${trimNum(total)}, not 100. Save anyway? Your target is still out of 100.`)) return;
 
-  grid.querySelectorAll("[data-tpl-slug]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.selectedTemplateSlug = btn.dataset.tplSlug;
-      const tpl = state.templates.find((t) => t.slug === state.selectedTemplateSlug);
-      if (tpl) {
-        document.getElementById("tpl-target").value = tpl.target_score;
-      }
-      renderTemplatesPicker();
-    });
-  });
-}
+  const components = state.policyRows.map((r) => ({
+    id: r.id || null,
+    name: r.name.trim(),
+    rule_type: r.rule_type,
+    rule_param: r.rule_type === "all_weighted" ? 0 : Number(r.rule_param),
+    expected_count: Number(r.expected_count),
+    total_weight: Number(r.total_weight),
+    seed_pending: !r.id, // new components start with pending placeholder items
+  }));
 
-function renderCustomComponents() {
-  const list = document.getElementById("custom-components-list");
-  list.innerHTML = state.customComponents
-    .map(
-      (comp, idx) => `
-      <div class="custom-comp-row" data-comp-idx="${idx}">
-        <input type="text" value="${escapeHtml(comp.name)}" placeholder="Component name" data-field="name" />
-        <select data-field="rule_type">
-          <option value="best_n" ${comp.rule_type === "best_n" ? "selected" : ""}>Best N</option>
-          <option value="drop_lowest" ${comp.rule_type === "drop_lowest" ? "selected" : ""}>Drop Lowest</option>
-          <option value="all_weighted" ${comp.rule_type === "all_weighted" ? "selected" : ""}>All Weighted</option>
-        </select>
-        <input type="number" min="0" value="${comp.rule_param}" title="N / Drop K" data-field="rule_param" />
-        <input type="number" min="1" value="${comp.expected_count}" title="Total Items" data-field="expected_count" />
-        <input type="number" min="1" step="0.5" value="${comp.total_weight}" title="Total Weight" data-field="total_weight" />
-        <button type="button" class="icon-btn icon-btn-del" data-remove-comp="${idx}">&times;</button>
-      </div>
-    `
-    )
-    .join("");
-
-  const totalW = state.customComponents.reduce((acc, c) => acc + Number(c.total_weight || 0), 0);
-  const sumBadge = document.getElementById("custom-weight-sum");
-  sumBadge.textContent = `Total: ${totalW} pts`;
-  sumBadge.className = `badge ${Math.abs(totalW - 100) < 0.01 ? "badge-emerald" : "badge-amber"}`;
-
-  list.querySelectorAll("[data-comp-idx]").forEach((row) => {
-    const idx = Number(row.dataset.compIdx);
-    row.querySelectorAll("[data-field]").forEach((input) => {
-      input.addEventListener("input", () => {
-        const field = input.dataset.field;
-        state.customComponents[idx][field] =
-          input.type === "number" ? Number(input.value) : input.value;
-        const w = state.customComponents.reduce((acc, c) => acc + Number(c.total_weight || 0), 0);
-        sumBadge.textContent = `Total: ${w} pts`;
-        sumBadge.className = `badge ${Math.abs(w - 100) < 0.01 ? "badge-emerald" : "badge-amber"}`;
+  try {
+    let res;
+    if (mode === "create") {
+      res = await api("/api/courses", {
+        method: "POST",
+        body: JSON.stringify({
+          code,
+          name,
+          target_score: target,
+          semester_no: typeof state.view === "number" ? state.view : undefined,
+          components,
+        }),
       });
-    });
-  });
-
-  list.querySelectorAll("[data-remove-comp]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (state.customComponents.length <= 1) return;
-      state.customComponents.splice(Number(btn.dataset.removeComp), 1);
-      renderCustomComponents();
-    });
-  });
+    } else {
+      res = await api(`/api/courses/${state.policyCourseId}/policy`, {
+        method: "PUT",
+        body: JSON.stringify({ components, confirm_remove: state.policyConfirmRemove }),
+      });
+    }
+    state.selectedCourseId = res.course.id;
+    closeModal("modal-course");
+    await loadDashboard();
+    if (mode === "create") {
+      showToast(`Created ${res.course.name}.`);
+    } else if (res.before && res.after) {
+      const pace = (p) => (p === null || p === undefined ? "—" : `${p}%`);
+      showToast(
+        `Policy saved and recalculated: ${fmt2(res.before.earned_display)} / ${fmtNum(res.before.completed_weight)} → ${fmt2(res.after.earned_display)} / ${fmtNum(res.after.completed_weight)} graded pts · pace ${pace(res.before.current_pace_pct)} → ${pace(res.after.current_pace_pct)}`
+      );
+    } else {
+      showToast(`Grading policy saved for ${res.course.code}.`);
+    }
+  } catch (err) {
+    showError(err.message);
+  }
 }
 
 // ── Event Binding ────────────────────────────────────────────────────────
@@ -876,15 +1128,19 @@ function bindEvents() {
     const errEl = document.getElementById("register-error");
     errEl.classList.add("hidden");
     const fd = new FormData(e.target);
+    if (!document.getElementById("register-terms").checked) {
+      errEl.textContent = "Please agree to the Terms & Conditions to create an account.";
+      errEl.classList.remove("hidden");
+      return;
+    }
     try {
       const res = await api("/api/auth/register", {
         method: "POST",
         body: JSON.stringify({
           full_name: fd.get("full_name"),
-          roll_number: fd.get("roll_number"),
-          program: fd.get("program"),
           email: fd.get("email"),
           password: fd.get("password"),
+          accept_terms: true,
         }),
       });
       state.user = res.user;
@@ -917,13 +1173,6 @@ function bindEvents() {
   });
 
   // Topbar actions
-  document.getElementById("btn-add-marks").addEventListener("click", () => {
-    if (!state.courses.length) {
-      openCourseModal();
-      return;
-    }
-    openMarksModal();
-  });
   document.getElementById("btn-add-course").addEventListener("click", () => openCourseModal());
   document.getElementById("btn-empty-add-course").addEventListener("click", () => openCourseModal());
 
@@ -1079,89 +1328,25 @@ function bindEvents() {
     }
   });
 
-  // Course mode tabs
-  document.querySelectorAll("[data-course-mode]").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      document.querySelectorAll("[data-course-mode]").forEach((t) => t.classList.remove("active"));
-      tab.classList.add("active");
-      const mode = tab.dataset.courseMode;
-      document.getElementById("template-course-form").classList.toggle("hidden", mode !== "template");
-      document.getElementById("custom-course-form").classList.toggle("hidden", mode !== "custom");
-    });
+  // Course / grading policy modal
+  document.getElementById("course-form").addEventListener("submit", submitPolicy);
+  document.getElementById("btn-add-policy-row").addEventListener("click", () => {
+    if (state.policyRows.length >= 20) return;
+    state.policyRows.push(blankPolicyRow());
+    renderPolicyRows();
   });
-
-  document.getElementById("btn-add-custom-comp").addEventListener("click", () => {
-    state.customComponents.push({
-      name: "Lab Component",
-      rule_type: "all_weighted",
-      rule_param: 0,
-      expected_count: 1,
-      total_weight: 10,
-    });
-    renderCustomComponents();
+  document.getElementById("policy-template").addEventListener("change", (e) => applyPolicyTemplate(e.target.value));
+  document.getElementById("btn-edit-policy").addEventListener("click", () => {
+    const course = selectedCourse();
+    if (course) openCourseModal(course, { mode: "edit" });
   });
-
-  document.getElementById("template-course-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const errEl = document.getElementById("tpl-course-error");
-    errEl.classList.add("hidden");
-    try {
-      const res = state.courseSetupId
-        ? await api(`/api/courses/${state.courseSetupId}/components`, {
-            method: "POST",
-            body: JSON.stringify({ template_slug: state.selectedTemplateSlug }),
-          })
-        : await api("/api/courses", {
-            method: "POST",
-            body: JSON.stringify({
-              template_slug: state.selectedTemplateSlug,
-              name: document.getElementById("tpl-name").value.trim() || undefined,
-              target_score: Number(document.getElementById("tpl-target").value),
-              semester_no: typeof state.view === "number" ? state.view : undefined,
-            }),
-          });
-      state.selectedCourseId = res.course.id;
-      const wasSetup = Boolean(state.courseSetupId);
-      closeModal("modal-course");
-      await loadDashboard();
-      showToast(wasSetup ? `Grading policy added to ${res.course.name}.` : `Added ${res.course.name} from template.`);
-    } catch (err) {
-      errEl.textContent = err.message;
-      errEl.classList.remove("hidden");
-    }
+  document.getElementById("chart-component-select").addEventListener("change", (e) => {
+    const course = selectedCourse();
+    if (!course) return;
+    state.chartSelection[course.id] = e.target.value;
+    renderChart(course);
   });
-
-  document.getElementById("custom-course-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const errEl = document.getElementById("custom-course-error");
-    errEl.classList.add("hidden");
-    try {
-      const components = state.customComponents.map((c) => ({ ...c, seed_pending: true }));
-      const res = state.courseSetupId
-        ? await api(`/api/courses/${state.courseSetupId}/components`, {
-            method: "POST",
-            body: JSON.stringify({ components }),
-          })
-        : await api("/api/courses", {
-            method: "POST",
-            body: JSON.stringify({
-              code: document.getElementById("custom-code").value.trim(),
-              name: document.getElementById("custom-name").value.trim(),
-              target_score: Number(document.getElementById("custom-target").value),
-              semester_no: typeof state.view === "number" ? state.view : undefined,
-              components,
-            }),
-          });
-      state.selectedCourseId = res.course.id;
-      const wasSetup = Boolean(state.courseSetupId);
-      closeModal("modal-course");
-      await loadDashboard();
-      showToast(wasSetup ? `Grading policy added to ${res.course.name}.` : `Created custom course ${res.course.name}.`);
-    } catch (err) {
-      errEl.textContent = err.message;
-      errEl.classList.remove("hidden");
-    }
-  });
+  document.getElementById("btn-open-terms").addEventListener("click", () => openModal("modal-terms"));
 }
 
 function previewLocalTarget(target) {
@@ -1496,7 +1681,9 @@ function renderComparison(course) {
     return;
   }
 
-  const provenance = `<p class="cmp-provenance">Historical data you entered${cmp.source_note ? ` · Source: ${escapeHtml(cmp.source_note)}` : ""} · Past cutoffs can differ from this offering's.</p>`;
+  const provenance = cmp.is_synthetic
+    ? `<p class="synthetic-banner">Synthetic demo data — not actual student results</p>`
+    : `<p class="cmp-provenance">Historical data you entered${cmp.source_note ? ` · Source: ${escapeHtml(cmp.source_note)}` : ""} · Past cutoffs can differ from this offering's.</p>`;
   if (!cmp.result) {
     body.innerHTML = `<p class="muted-text">Enter some graded marks to compare against ${escapeHtml(cmp.cohort_label)}.</p>${provenance}`;
     return;
@@ -1508,7 +1695,7 @@ function renderComparison(course) {
       : `Your current pace: <strong>${fmt2(cmp.score_pct)}%</strong> of marks graded so far (projection, assumes you keep this pace)`;
   const gradeText = r.below_lowest_cutoff
     ? `Below the lowest cutoff (${escapeHtml(cmp.bands[cmp.bands.length - 1].grade)} at ${fmtNum(cmp.bands[cmp.bands.length - 1].min_score)})`
-    : `Grade band <strong>${escapeHtml(r.grade)}</strong> (${fmtNum(r.band_range[0])}${r.band_range[1] !== null ? `–${fmtNum(r.band_range[1])}` : "+"})`;
+    : `Grade band <strong>${escapeHtml(r.grade)}</strong> (${fmtNum(r.band_range[0])}${r.band_range[1] !== null ? `–${fmtNum(r.band_range[1])}` : "+"})${r.grade_points !== null && r.grade_points !== undefined ? ` · ${fmtNum(r.grade_points)} grade points (estimate)` : ""}`;
   let pctText;
   if (r.method === "counts") {
     pctText =
@@ -1528,6 +1715,98 @@ function renderComparison(course) {
     ${provenance}`;
 }
 
+// ── Historical Benchmark (semester level) ────────────────────────────────
+
+function renderBenchmark() {
+  const card = document.getElementById("benchmark-card");
+  const b = state.benchmark;
+  if (!b || !state.courses.length) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  document.getElementById("benchmark-synthetic").classList.toggle("hidden", !b.contains_synthetic);
+  const body = document.getElementById("benchmark-body");
+
+  if (!b.rows.length) {
+    const waiting = b.awaiting_marks.length
+      ? `<p class="muted-text">Historical cutoffs saved for ${b.awaiting_marks.map(escapeHtml).join(", ")}; enter some graded marks to compare.</p>`
+      : "";
+    body.innerHTML = `
+      <div class="benchmark-empty">
+        <p><strong>No historical data for these courses yet.</strong> SemTrack has no class records of its own and doesn't estimate them.</p>
+        <p class="muted-text">If you have a previous offering's grade cutoffs (and ideally how many students got each grade), open a course and use <em>Add Grade Slabs</em>. Your current pace will then be placed against that cohort here.</p>
+        ${waiting}
+      </div>`;
+    return;
+  }
+
+  const rowsHtml = b.rows
+    .map((r) => {
+      const score =
+        r.basis === "final"
+          ? `${fmt2(r.score_pct)} / 100 <span class="badge badge-emerald">Final</span>`
+          : `${fmt2(r.score_pct)}% <span class="badge badge-amber">Current pace</span>`;
+      const grade = r.below_lowest_cutoff
+        ? "Below lowest cutoff"
+        : `${escapeHtml(r.grade)} (${fmtNum(r.band_range[0])}${r.band_range[1] !== null ? `–${fmtNum(r.band_range[1])}` : "+"})`;
+      const position =
+        r.method === "counts"
+          ? r.percentile_low === r.percentile_high
+            ? `~${fmtNum(r.percentile_low)}th pct (n = ${r.sample_size})`
+            : `${fmtNum(r.percentile_low)}–${fmtNum(r.percentile_high)}th pct (n = ${r.sample_size})`
+          : `<span class="muted-text">Needs student counts</span>`;
+      return `
+        <tr>
+          <td><strong>${escapeHtml(r.code)}</strong><small>${escapeHtml(r.cohort_label)}${r.is_synthetic ? " · synthetic" : ""}</small></td>
+          <td class="mono-cell">${score}</td>
+          <td>${grade}</td>
+          <td class="mono-cell">${r.grade_points !== null && r.grade_points !== undefined ? fmtNum(r.grade_points) : "—"}</td>
+          <td>${position}</td>
+          <td>${r.cohort_median_grade ? escapeHtml(r.cohort_median_grade) : "—"}</td>
+        </tr>`;
+    })
+    .join("");
+
+  const est = b.estimated_grade_points;
+  const estHtml = est
+    ? `<p class="benchmark-estimate"><strong>Estimated grade-point average: ${fmtNum(est.value)}</strong> across ${est.courses.map(escapeHtml).join(", ")} (${est.weighting === "credits" ? `weighted by ${est.credits} credits` : "equal weight per course, because credits are missing"}). ${est.uses_projection ? "Uses current pace, assuming you keep it. " : ""}This is an estimate from past cutoffs, not an official SGPA or CGPA.</p>`
+    : `<p class="muted-text">Add grade points to a course's slabs (from your institution's published scheme) to see an estimated grade-point average.</p>`;
+
+  const refHtml = b.rows
+    .map(
+      (r) => `
+      <details class="benchmark-ref">
+        <summary>${escapeHtml(r.code)} reference: past score ranges and grade points</summary>
+        <table class="rules-table">
+          <thead><tr><th>Grade</th><th>Weighted total (/100)</th><th>Grade points</th><th>Students</th></tr></thead>
+          <tbody>
+            ${r.bands
+              .map((band, i) => {
+                const upper = i === 0 ? "100" : fmtNum(r.bands[i - 1].min_score);
+                return `<tr${band.grade === r.grade ? ' class="row-current"' : ""}><td>${escapeHtml(band.grade)}</td><td class="mono-cell">${fmtNum(band.min_score)}–${upper}</td><td class="mono-cell">${band.points ?? "—"}</td><td class="mono-cell">${band.count ?? "—"}</td></tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </details>`
+    )
+    .join("");
+
+  const missing = [...b.awaiting_marks, ...b.without_data];
+  body.innerHTML = `
+    <div class="table-scroll">
+      <table class="rules-table benchmark-table">
+        <thead><tr><th>Course · past cohort</th><th>Your score</th><th>Band under past cutoffs</th><th>Grade pts</th><th>Position in past cohort</th><th>Past cohort median</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+    ${estHtml}
+    ${refHtml}
+    ${missing.length ? `<p class="muted-text">No comparison yet for ${missing.map(escapeHtml).join(", ")}.</p>` : ""}
+    <p class="cmp-provenance">${escapeHtml(b.notice)} "Current pace" is marks earned ÷ marks graded so far; final marks may differ.</p>`;
+}
+
 function openDistributionModal() {
   const course = selectedCourse();
   if (!course) return;
@@ -1538,11 +1817,11 @@ function openDistributionModal() {
   document.getElementById("dist-error").classList.add("hidden");
   document.getElementById("btn-dist-delete").classList.toggle("hidden", !cmp);
   state.distRows = cmp
-    ? cmp.bands.map((b) => ({ grade: b.grade, min_score: b.min_score, count: b.count ?? "" }))
+    ? cmp.bands.map((b) => ({ grade: b.grade, min_score: b.min_score, count: b.count ?? "", points: b.points ?? "" }))
     : [
-        { grade: "A", min_score: "", count: "" },
-        { grade: "B", min_score: "", count: "" },
-        { grade: "C", min_score: "", count: "" },
+        { grade: "A", min_score: "", count: "", points: "" },
+        { grade: "B", min_score: "", count: "", points: "" },
+        { grade: "C", min_score: "", count: "", points: "" },
       ];
   renderDistRows();
   openModal("modal-distribution");
@@ -1557,6 +1836,7 @@ function renderDistRows() {
         <input type="text" maxlength="10" value="${escapeHtml(r.grade)}" data-field="grade" aria-label="Grade" required />
         <input type="number" min="0" max="100" step="0.01" value="${escapeHtml(r.min_score)}" data-field="min_score" aria-label="Minimum score" required />
         <input type="number" min="0" step="1" value="${escapeHtml(r.count)}" data-field="count" aria-label="Number of students" />
+        <input type="number" min="0" max="10" step="0.5" value="${escapeHtml(r.points ?? "")}" data-field="points" aria-label="Grade points" />
         <button type="button" class="icon-btn icon-btn-del" data-dist-remove="${idx}" aria-label="Remove grade">&times;</button>
       </div>`
     )
@@ -1589,7 +1869,12 @@ async function submitDistribution(e) {
       body: JSON.stringify({
         cohort_label: document.getElementById("dist-label").value.trim(),
         source_note: document.getElementById("dist-source").value.trim(),
-        bands: state.distRows.map((r) => ({ grade: r.grade.trim(), min_score: r.min_score, count: r.count === "" ? null : r.count })),
+        bands: state.distRows.map((r) => ({
+          grade: r.grade.trim(),
+          min_score: r.min_score,
+          count: r.count === "" ? null : r.count,
+          points: r.points === "" || r.points === undefined ? null : r.points,
+        })),
       }),
     });
     closeModal("modal-distribution");
@@ -1634,7 +1919,7 @@ function bindPlatformEvents() {
 
   document.getElementById("btn-setup-policy").addEventListener("click", () => {
     const course = selectedCourse();
-    if (course) openCourseModal(course);
+    if (course) openCourseModal(course, { mode: course.policy && course.policy.length ? "edit" : "setup" });
   });
   document.getElementById("btn-setup-delete").addEventListener("click", async () => {
     const course = selectedCourse();
@@ -1667,7 +1952,7 @@ function bindPlatformEvents() {
   document.getElementById("dist-form").addEventListener("submit", submitDistribution);
   document.getElementById("btn-dist-add-row").addEventListener("click", () => {
     if (state.distRows.length >= 15) return;
-    state.distRows.push({ grade: "", min_score: "", count: "" });
+    state.distRows.push({ grade: "", min_score: "", count: "", points: "" });
     renderDistRows();
   });
   document.getElementById("btn-dist-delete").addEventListener("click", async () => {

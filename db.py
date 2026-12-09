@@ -135,7 +135,13 @@ def get_connection(config: DatabaseConfig | Path | str = DEFAULT_DB_PATH) -> DBC
                 "DATABASE_URL points to PostgreSQL but psycopg is not installed. "
                 "Run: pip install -r requirements.txt"
             ) from exc
-        raw = psycopg.connect(config.target, row_factory=dict_row, connect_timeout=10)
+        # prepare_threshold=None: never create server-side prepared statements.
+        # Connection poolers in transaction mode (e.g. Supabase's pooler on
+        # port 6543, PgBouncer) can hand each transaction a different backend,
+        # where a previously prepared statement does not exist.
+        raw = psycopg.connect(
+            config.target, row_factory=dict_row, connect_timeout=10, prepare_threshold=None
+        )
         return DBConnection(raw, "postgres")
 
     raw = sqlite3.connect(config.target, timeout=10)
@@ -305,8 +311,21 @@ def _migration_2_profiles_semesters_catalog(conn: DBConnection) -> None:
     )
 
 
+def _migration_3_terms_and_benchmark_provenance(conn: DBConnection) -> None:
+    """Terms & Conditions acceptance; mark synthetic (demo-only) benchmark data.
+
+    Equivalent SQL (PostgreSQL / Supabase and SQLite):
+        ALTER TABLE users ADD COLUMN terms_accepted_at TEXT;
+        ALTER TABLE users ADD COLUMN terms_version TEXT;
+        ALTER TABLE grade_distributions ADD COLUMN is_synthetic INTEGER NOT NULL DEFAULT 0;
+    """
+    _add_columns(conn, "users", [("terms_accepted_at", "TEXT"), ("terms_version", "TEXT")])
+    _add_columns(conn, "grade_distributions", [("is_synthetic", "INTEGER NOT NULL DEFAULT 0")])
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[DBConnection], None]]] = [
     (2, "profiles, semesters, catalogue cache, grade distributions", _migration_2_profiles_semesters_catalog),
+    (3, "terms acceptance, synthetic benchmark flag", _migration_3_terms_and_benchmark_provenance),
 ]
 
 
@@ -695,7 +714,43 @@ def _seed_demo_accounts(conn: "DBConnection") -> None:
         (m_end, "Endsem", 100.0, "Final Week", 1),
     )
 
+    _seed_synthetic_benchmarks(conn, aarav_id)
     conn.commit()
+
+
+# Invented numbers, used only on sample accounts so the Historical Benchmark
+# panel can be demonstrated. Always stored with is_synthetic = 1 and shown
+# with a "Synthetic demo data" label. Never attached to real accounts.
+SYNTHETIC_DEMO_BANDS: list[dict[str, Any]] = [
+    {"grade": "A", "min_score": 85.0, "count": 14, "points": 10},
+    {"grade": "A-", "min_score": 75.0, "count": 22, "points": 9},
+    {"grade": "B", "min_score": 65.0, "count": 31, "points": 8},
+    {"grade": "B-", "min_score": 55.0, "count": 18, "points": 7},
+    {"grade": "C", "min_score": 45.0, "count": 10, "points": 6},
+    {"grade": "D", "min_score": 35.0, "count": 5, "points": 4},
+]
+SYNTHETIC_SOURCE_NOTE = "Synthetic demo data — not actual student results"
+
+
+def _seed_synthetic_benchmarks(conn: "DBConnection", user_id: int) -> None:
+    rows = conn.execute(
+        "SELECT c.id, c.code FROM courses c JOIN users u ON u.id = c.user_id WHERE c.user_id = ? AND u.is_demo = 1",
+        (user_id,),
+    ).fetchall()
+    for row in rows:
+        conn.execute(
+            """
+            INSERT INTO grade_distributions (course_id, cohort_label, source_note, bands_json, updated_at, is_synthetic)
+            VALUES (?, ?, ?, ?, ?, 1)
+            """,
+            (
+                row["id"],
+                f"{row['code']} · example cohort (synthetic)",
+                SYNTHETIC_SOURCE_NOTE,
+                json.dumps(SYNTHETIC_DEMO_BANDS),
+                "2026-01-01T00:00:00+00:00",
+            ),
+        )
 
 
 def verify_user_password(user_row: dict[str, Any], password: str) -> bool:

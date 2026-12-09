@@ -50,7 +50,16 @@ def validate_bands(raw_bands: Any) -> list[dict[str, Any]]:
             if count_f < 0 or count_f != int(count_f):
                 raise ValueError(f"Grade {grade}: student count must be a whole number.")
             count = int(count_f)
-        bands.append({"grade": grade, "min_score": min_score, "count": count})
+        points_raw = raw.get("points")
+        points: float | None = None
+        if points_raw not in (None, ""):
+            try:
+                points = float(points_raw)
+            except (TypeError, ValueError):
+                raise ValueError(f"Grade {grade}: grade points must be a number.") from None
+            if not 0 <= points <= 10:
+                raise ValueError(f"Grade {grade}: grade points must be between 0 and 10.")
+        bands.append({"grade": grade, "min_score": min_score, "count": count, "points": points})
 
     bands.sort(key=lambda b: -b["min_score"])
     cutoffs = [b["min_score"] for b in bands]
@@ -83,6 +92,7 @@ def compare(
         "percentile_high": None,
         "sample_size": sum(b["count"] for b in bands) if has_counts else None,
         "method": "counts" if has_counts else "cutoffs_only",
+        "grade_points": bands[band_index].get("points") if band_index is not None else None,
     }
     if band_index is not None:
         upper = bands[band_index - 1]["min_score"] if band_index > 0 else None
@@ -112,6 +122,7 @@ def course_comparison(evaluated_course: dict[str, Any], distribution: dict[str, 
         "source_note": distribution.get("source_note"),
         "bands": bands,
         "updated_at": distribution.get("updated_at"),
+        "is_synthetic": bool(distribution.get("is_synthetic")),
     }
     if configured <= 0 or evaluated_course["completed_weight"] <= 0:
         return {**base, "basis": None, "score_pct": None, "result": None}
@@ -127,4 +138,88 @@ def course_comparison(evaluated_course: dict[str, Any], distribution: dict[str, 
         "basis": basis,
         "score_pct": round(score_pct, 2),
         "result": compare(bands, score_pct),
+    }
+
+
+def cohort_median_grade(bands: list[dict[str, Any]]) -> str | None:
+    """Grade band holding the cohort's middle student (needs counts)."""
+    if not bands or any(b.get("count") is None for b in bands):
+        return None
+    total = sum(b["count"] for b in bands)
+    if total <= 0:
+        return None
+    seen = 0
+    for band in reversed(bands):  # lowest band first
+        seen += band["count"]
+        if seen * 2 >= total:
+            return band["grade"]
+    return None
+
+
+def build_benchmark(evaluated_courses: list[dict[str, Any]]) -> dict[str, Any]:
+    """Historical Benchmark: previous cohort vs. the student's current pace.
+
+    Uses only grade slabs stored for each course (entered by the student, or
+    flagged synthetic sample data on demo accounts). Nothing is estimated
+    when a course has no historical data.
+    """
+    rows: list[dict[str, Any]] = []
+    awaiting_marks: list[str] = []
+    without_data: list[str] = []
+    for course in evaluated_courses:
+        cmp = course.get("comparison")
+        if not cmp:
+            without_data.append(course["code"])
+            continue
+        if not cmp.get("result"):
+            awaiting_marks.append(course["code"])
+            continue
+        res = cmp["result"]
+        rows.append(
+            {
+                "course_id": course["id"],
+                "code": course["code"],
+                "name": course["name"],
+                "credits": course.get("credits"),
+                "basis": cmp["basis"],
+                "score_pct": cmp["score_pct"],
+                "cohort_label": cmp["cohort_label"],
+                "source_note": cmp.get("source_note"),
+                "is_synthetic": cmp.get("is_synthetic", False),
+                "grade": res["grade"],
+                "below_lowest_cutoff": res["below_lowest_cutoff"],
+                "band_range": res.get("band_range"),
+                "grade_points": res.get("grade_points"),
+                "percentile_low": res["percentile_low"],
+                "percentile_high": res["percentile_high"],
+                "sample_size": res["sample_size"],
+                "method": res["method"],
+                "cohort_median_grade": cohort_median_grade(cmp["bands"]),
+                "bands": cmp["bands"],
+            }
+        )
+
+    with_points = [r for r in rows if r["grade_points"] is not None]
+    estimate = None
+    if with_points:
+        by_credits = all(r["credits"] for r in with_points)
+        weights = [r["credits"] if by_credits else 1 for r in with_points]
+        estimate = {
+            "value": round(sum(r["grade_points"] * w for r, w in zip(with_points, weights)) / sum(weights), 2),
+            "courses": [r["code"] for r in with_points],
+            "weighting": "credits" if by_credits else "equal",
+            "credits": sum(weights) if by_credits else None,
+            "uses_projection": any(r["basis"] == "projected" for r in with_points),
+            "contains_synthetic": any(r["is_synthetic"] for r in with_points),
+        }
+    return {
+        "rows": rows,
+        "awaiting_marks": awaiting_marks,
+        "without_data": without_data,
+        "contains_synthetic": any(r["is_synthetic"] for r in rows),
+        "estimated_grade_points": estimate,
+        "notice": (
+            "Grade bands and grade points come from past cutoffs entered for each course. "
+            "They are estimates, not official grades or an official SGPA/CGPA."
+        ),
     }

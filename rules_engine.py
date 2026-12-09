@@ -59,6 +59,70 @@ def validate_assessment_values(
             raise ValueError("Pending simulated score must be between 0 and maximum.")
 
 
+MAX_EXPECTED_ITEMS = 50
+
+
+def _whole_number(value: Any, label: str) -> int:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} must be a whole number.") from None
+    if number != int(number):
+        raise ValueError(f"{label} must be a whole number.")
+    return int(number)
+
+
+def validate_component_config(
+    rule_type: Any,
+    rule_param: Any,
+    expected_count: Any,
+    total_weight: Any,
+    name: str = "Component",
+) -> dict[str, Any]:
+    """Validate one grading component and return its normalised settings.
+
+    Rules (N = expected_count, K = rule_param):
+      * best_n:       N >= 1 and 1 <= K <= N   (keep the best K of N)
+      * drop_lowest:  N >= 1 and 0 <= K < N    (at least one item is kept)
+      * all_weighted: N >= 1; K is unused and stored as 0
+    Raises ValueError with a student-readable message.
+    """
+    label = str(name or "Component").strip() or "Component"
+    if rule_type not in VALID_RULE_TYPES:
+        raise ValueError(f"{label}: unsupported rule type '{rule_type}'.")
+    try:
+        weight = float(total_weight)
+    except (TypeError, ValueError):
+        raise ValueError(f"{label}: weight must be a number.") from None
+    if not weight > 0 or weight > 100 or weight != weight:
+        raise ValueError(f"{label}: weight must be more than 0 and at most 100 points.")
+    n = _whole_number(expected_count, f"{label}: Total Items (N)")
+    if not 1 <= n <= MAX_EXPECTED_ITEMS:
+        raise ValueError(f"{label}: Total Items (N) must be between 1 and {MAX_EXPECTED_ITEMS}.")
+    k = _whole_number(rule_param if rule_param not in (None, "") else 0, f"{label}: K")
+    if rule_type == "best_n":
+        if not 1 <= k <= n:
+            raise ValueError(f"{label}: Keep Best (K) must be between 1 and the total items ({n}).")
+    elif rule_type == "drop_lowest":
+        if not 0 <= k < n:
+            raise ValueError(
+                f"{label}: Drop Lowest (K) must be at least 0 and less than the total items ({n}), "
+                "so at least one item still counts."
+            )
+    else:
+        k = 0
+    return {"rule_type": rule_type, "rule_param": k, "expected_count": n, "total_weight": weight}
+
+
+def counted_slots(rule_type: str, rule_param: int, expected_count: int) -> int:
+    """How many items count toward the component when it is complete."""
+    if rule_type == "best_n":
+        return rule_param
+    if rule_type == "drop_lowest":
+        return expected_count - rule_param
+    return expected_count
+
+
 def evaluate_component(
     component: dict[str, Any],
     assessments: list[dict[str, Any]],
@@ -79,9 +143,21 @@ def evaluate_component(
     if rule_type not in VALID_RULE_TYPES:
         raise ValueError(f"Unsupported rule_type: {rule_type}")
 
-    total_weight = float(component["total_weight"])
-    rule_param = int(component.get("rule_param") or 0)
-    expected_count = int(component.get("expected_count") or len(assessments) or 1)
+    # A missing N falls back to the items present (prototype behaviour); an
+    # explicit invalid N such as 0 is rejected.
+    expected_raw = component.get("expected_count")
+    if expected_raw is None:
+        expected_raw = len(assessments) or 1
+    config = validate_component_config(
+        rule_type,
+        component.get("rule_param") or 0,
+        expected_raw,
+        component["total_weight"],
+        component.get("name", "Component"),
+    )
+    total_weight = config["total_weight"]
+    rule_param = config["rule_param"]
+    expected_count = config["expected_count"]
 
     if rule_type == "best_n":
         kept_capacity = max(1, rule_param)
@@ -203,10 +279,34 @@ def evaluate_component(
         0, expected_count - len(assessments)
     )
 
+    # Structure check: compare the items the student has created with what
+    # the policy needs. Missing items are never counted as completed; they
+    # stay in remaining_weight.
+    created_count = len(assessments)
+    required_count = counted_slots(rule_type, rule_param, expected_count)
+    if created_count > expected_count:
+        structure_status = "over"
+        structure_message = (
+            f"{created_count} items added but the policy expects {expected_count}. "
+            "Raise Total Items (N) in Edit Policy so the rule applies as intended."
+        )
+    elif created_count < required_count:
+        structure_status = "short"
+        structure_message = (
+            f"Needs at least {required_count} item{'s' if required_count != 1 else ''}; "
+            f"currently {created_count} added."
+        )
+    elif created_count < expected_count:
+        structure_status = "partial"
+        structure_message = f"{created_count} of {expected_count} expected items added."
+    else:
+        structure_status = "ok"
+        structure_message = None
+
     if rule_type == "best_n":
-        rule_summary = f"Best {kept_capacity} x {item_weight:g} pts"
+        rule_summary = f"Best {kept_capacity} of {expected_count} x {round(item_weight, 4):g} pts"
     elif rule_type == "drop_lowest":
-        rule_summary = f"Drop lowest {rule_param} of {expected_count} ({total_weight:g} pts)"
+        rule_summary = f"Drop lowest {rule_param} of {expected_count}, keep {expected_count - rule_param} x {round(item_weight, 4):g} pts"
     else:
         rule_summary = f"All weighted ({total_weight:g} pts)"
 
@@ -228,6 +328,10 @@ def evaluate_component(
         "kept_count": len(kept_indices),
         "dropped_count": dropped_count,
         "pending_count": pending_items_count,
+        "created_count": created_count,
+        "required_count": required_count,
+        "structure_status": structure_status,
+        "structure_message": structure_message,
         "evaluations": [asdict(ev) for ev in evaluations],
     }
 

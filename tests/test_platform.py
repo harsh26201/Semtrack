@@ -69,7 +69,7 @@ def _client(app):
 def _register(client, email="student@example.com", password="correct-horse"):
     return client.post(
         "/api/auth/register",
-        json={"full_name": "Test Student", "email": email, "password": password},
+        json={"full_name": "Test Student", "email": email, "password": password, "accept_terms": True},
     )
 
 
