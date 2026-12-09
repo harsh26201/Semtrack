@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SemTrack — Grading-Rule-Aware Academic Progress</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --blue: #2045e8;
+      --blue-dark: #1531a8;
+      --ink: #0f172a;
+      --muted: #475569;
+      --surface: #ffffff;
+      --lavender: #eef2ff;
+      --yellow: #fef3c7;
+      --yellow-strong: #fde68a;
+      --border: #e2e8f0;
+      --green: #0f766e;
+      --amber: #b45309;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: var(--ink);
+    }
+    .topbar {
+      background: var(--blue);
+      color: #fff;
+      padding: 14px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.15rem;
+    }
+    .brand-badge {
+      background: #fff;
+      color: var(--blue);
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+    }
+    .pill-yellow {
+      display: inline-block;
+      background: var(--yellow-strong);
+      color: var(--ink);
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 999px;
+    }
+    .container {
+      max-width: 1080px;
+      margin: 26px auto;
+      padding: 0 20px 48px;
+    }
+    .eyebrow {
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 6px;
+    }
+    h1 { margin: 0 0 18px; font-size: 1.8rem; }
+    .course-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card-lavender { background: var(--lavender); }
+    .card-warn { background: var(--yellow); }
+    .metric-big {
+      font-size: 1.6rem;
+      font-weight: 800;
+      color: var(--blue);
+      margin: 6px 0 4px;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 20px;
+    }
+    .stack-form { display: flex; flex-direction: column; gap: 12px; }
+    .inline-fields { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+    .inline-fields label { flex: 1; min-width: 100px; }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+    input {
+      padding: 9px 11px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      width: 100%;
+    }
+    .btn {
+      padding: 10px 16px;
+      border-radius: 999px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--blue); color: #fff; }
+    .btn-primary:hover { background: var(--blue-dark); }
+    .btn-outline { background: #fff; color: var(--blue); border: 1px solid var(--blue); }
+    .btn-link {
+      background: none;
+      border: none;
+      color: #dc2626;
+      cursor: pointer;
+      font-size: 0.82rem;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th {
+      text-align: left;
+      background: #0f172a;
+      color: #fff;
+      padding: 10px 12px;
+      font-size: 0.85rem;
+    }
+    td { padding: 11px 12px; border-bottom: 1px solid var(--border); }
+    .row-drop { background: var(--yellow); font-weight: 600; }
+    .badge {
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .badge-keep { color: var(--green); background: #ccfbf1; }
+    .badge-drop { color: var(--amber); background: var(--yellow-strong); }
+    .formula-banner {
+      background: #0f172a;
+      color: #fff;
+      padding: 14px 18px;
+      border-radius: 12px;
+      font-weight: 600;
+    }
+    .muted { color: var(--muted); font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">ST</span>
+      <span>SemTrack</span>
+    </div>
+    <span class="pill-yellow">DEVHAVEN 3.0 • IIIT DELHI</span>
+  </header>
+
+  <main class="container">
+    <p class="eyebrow">SEMESTER OVERVIEW</p>
+    <h1>Understand every mark. Plan every next step.</h1>
+
+    <!-- Overview Cards -->
+    <section class="course-grid">
+      <div class="card card-lavender">
+        <p class="eyebrow">HCI (BEST 3 QUIZZES + MIDSEM)</p>
+        <p class="metric-big" id="hciTotalMetric">26.12 / 30</p>
+        <p class="muted" id="hciQuizzesMetric">Best 3 quizzes: 12.70 / 15</p>
+      </div>
+      <div class="card card-lavender">
+        <p class="eyebrow">PROGRAMMING</p>
+        <p class="metric-big">2 pending</p>
+        <p class="muted">Lab 2 &amp; Lab 3 awaiting marks</p>
+      </div>
+      <div class="card card-warn">
+        <p class="eyebrow">DIGITAL CIRCUITS</p>
+        <p class="metric-big">Lab due Friday</p>
+        <p class="muted">Next upcoming submission</p>
+      </div>
+    </section>
+
+    <!-- Mark Entry + Target Planner -->
+    <section class="two-col">
+      <div class="card">
+        <p class="eyebrow">ADD QUIZ MARK (HCI • WEIGHT 5 PTS)</p>
+        <form id="addQuizForm" class="stack-form">
+          <label>
+            Assessment Title
+            <input type="text" id="quizTitle" placeholder="Quiz 5" required />
+          </label>
+          <div class="inline-fields">
+            <label>
+              Raw Score
+              <input type="number" step="0.01" min="0" id="quizRaw" placeholder="24" required />
+            </label>
+            <label>
+              Maximum Marks
+              <input type="number" step="0.01" min="0.01" id="quizMax" placeholder="25" required />
+            </label>
+          </div>
+          <button type="submit" class="btn btn-primary">Add &amp; Recalculate Rules</button>
+          <span class="muted" id="formError"></span>
+        </form>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">TARGET PLANNER (HCI)</p>
+        <p class="metric-big" id="targetMetric">53.88 / 70</p>
+        <p class="muted" id="targetSubtext">Needed to reach 80 / 100 (Midsem: 13.42 / 15)</p>
+        <div class="inline-fields" style="margin-top: 10px;">
+          <label>
+            Target Score (/ 100)
+            <input type="number" id="targetInput" value="80" min="0" max="100" step="0.5" />
+          </label>
+          <button type="button" class="btn btn-outline" id="updateTargetBtn">Update Target</button>
+        </div>
+
+        <hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0;" />
+        <p class="eyebrow">WHAT-IF SIMULATOR</p>
+        <div class="inline-fields">
+          <label>Score <input type="number" id="simRaw" value="40" step="0.5" /></label>
+          <label>Max <input type="number" id="simMax" value="50" step="0.5" /></label>
+          <label>Weight <input type="number" id="simWeight" value="30" step="0.5" /></label>
+          <button type="button" class="btn btn-outline" id="simBtn">Simulate</button>
+        </div>
+        <p class="muted" id="simOutput"></p>
+      </div>
+    </section>
+
+    <!-- Explainable Rules Table -->
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <span class="pill-yellow">HCI RULE: BEST 3 QUIZZES × 5 PTS</span>
+        <strong id="tableGroupTotal">12.70 / 15</strong>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Assessment</th>
+            <th>Raw marks</th>
+            <th>Weighted / 5</th>
+            <th>Decision</th>
+            <th>Formula</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="quizTableBody"></tbody>
+      </table>
+    </section>
+
+    <!-- Chart.js Trend -->
+    <section class="card">
+      <p class="eyebrow">WEIGHTED QUIZ TREND (BLUE = KEEP, YELLOW = DROP)</p>
+      <canvas id="quizChart" height="100"></canvas>
+    </section>
+
+    <div class="formula-banner">
+      Formula: (score ÷ maximum) × assessment weight. Keep full precision until the final total.
+    </div>
+  </main>
+
+  <script>
+    const QUIZ_WEIGHT = 5;
+    const BEST_N = 3;
+    const MIDSEM_EARNED = 13.42;
+    const MIDSEM_WEIGHT = 15;
+    const TOTAL_MAX = 100;
+
+    let quizzes = [
+      { title: "Quiz 1", raw: 27.5, max: 31 },
+      { title: "Quiz 2", raw: 25, max: 31 },
+      { title: "Quiz 3", raw: 20, max: 34 },
+      { title: "Quiz 4", raw: 22, max: 26 },
+    ];
+    let targetScore = 80;
+    let chartInstance = null;
+
+    function evaluateAndRender() {
+      const evaluated = quizzes.map((q, idx) => ({
+        ...q,
+        idx,
+        weighted: (q.raw / q.max) * QUIZ_WEIGHT,
+      }));
+
+      // Sort descending at full precision to pick Best N
+      const ranked = [...evaluated].sort((a, b) => b.weighted - a.weighted || a.idx - b.idx);
+      const keepIndices = new Set(ranked.slice(0, BEST_N).map((q) => q.idx));
+
+      let quizTotalExact = 0;
+      const tbody = document.getElementById("quizTableBody");
+      tbody.innerHTML = "";
+
+      evaluated.forEach((item) => {
+        const isKeep = keepIndices.has(item.idx);
+        if (isKeep) quizTotalExact += item.weighted;
+
+        const tr = document.createElement("tr");
+        if (!isKeep) tr.className = "row-drop";
+        tr.innerHTML = `
+          <td>${item.title}</td>
+          <td>${item.raw} / ${item.max}</td>
+          <td>${item.weighted.toFixed(2)}</td>
+          <td><span class="badge ${isKeep ? "badge-keep" : "badge-drop"}">${isKeep ? "KEEP" : "DROP"}</span></td>
+          <td class="muted">(${item.raw} ÷ ${item.max}) × ${QUIZ_WEIGHT} = ${item.weighted.toFixed(4)}</td>
+          <td><button class="btn-link" onclick="removeQuiz(${item.idx})">Remove</button></td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      const assessedQuizWeight = Math.min(evaluated.length, BEST_N) * QUIZ_WEIGHT;
+      const earnedExact = quizTotalExact + MIDSEM_EARNED;
+      const assessedWeight = assessedQuizWeight + MIDSEM_WEIGHT;
+      const remainingWeight = TOTAL_MAX - assessedWeight;
+      const needed = Math.max(0, targetScore - earnedExact);
+
+      document.getElementById("hciQuizzesMetric").textContent =
+        `Best ${BEST_N} quizzes: ${quizTotalExact.toFixed(2)} / ${assessedQuizWeight}`;
+      document.getElementById("tableGroupTotal").textContent =
+        `${quizTotalExact.toFixed(2)} / ${assessedQuizWeight}`;
+      document.getElementById("hciTotalMetric").textContent =
+        `${earnedExact.toFixed(2)} / ${assessedWeight}`;
+      document.getElementById("targetMetric").textContent =
+        `${needed.toFixed(2)} / ${remainingWeight}`;
+      document.getElementById("targetSubtext").textContent =
+        needed > remainingWeight
+          ? `Target ${targetScore} / 100 exceeds remaining ${remainingWeight} pts`
+          : `Needed to reach ${targetScore} / 100 (Midsem: ${MIDSEM_EARNED} / ${MIDSEM_WEIGHT})`;
+
+      // Update Chart.js
+      const ctx = document.getElementById("quizChart");
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels: evaluated.map((q) => q.title),
+          datasets: [{
+            label: "Weighted / 5",
+            data: evaluated.map((q) => Number(q.weighted.toFixed(2))),
+            backgroundColor: evaluated.map((q) => keepIndices.has(q.idx) ? "#2045e8" : "#fde047"),
+            borderRadius: 6,
+          }],
+        },
+        options: {
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, suggestedMax: 5 } },
+        },
+      });
+
+      return { earnedExact, remainingWeight };
+    }
+
+    function removeQuiz(index) {
+      quizzes.splice(index, 1);
+      evaluateAndRender();
+    }
+
+    document.getElementById("addQuizForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const title = document.getElementById("quizTitle").value.trim();
+      const raw = parseFloat(document.getElementById("quizRaw").value);
+      const max = parseFloat(document.getElementById("quizMax").value);
+      const errEl = document.getElementById("formError");
+
+      if (!title || isNaN(raw) || isNaN(max) || max <= 0 || raw < 0 || raw > max) {
+        errEl.textContent = "Enter a valid title and 0 ≤ score ≤ max (max > 0).";
+        return;
+      }
+      errEl.textContent = "";
+      quizzes.push({ title, raw, max });
+      e.target.reset();
+      evaluateAndRender();
+    });
+
+    document.getElementById("updateTargetBtn").addEventListener("click", () => {
+      const val = parseFloat(document.getElementById("targetInput").value);
+      if (!isNaN(val) && val >= 0 && val <= 100) {
+        targetScore = val;
+        evaluateAndRender();
+      }
+    });
+
+    document.getElementById("simBtn").addEventListener("click", () => {
+      const { earnedExact, remainingWeight } = evaluateAndRender();
+      const raw = parseFloat(document.getElementById("simRaw").value);
+      const max = parseFloat(document.getElementById("simMax").value);
+      const weight = parseFloat(document.getElementById("simWeight").value);
+      const out = document.getElementById("simOutput");
+
+      if (isNaN(raw) || isNaN(max) || isNaN(weight) || max <= 0 || raw < 0 || raw > max) {
+        out.textContent = "Invalid simulation numbers.";
+        return;
+      }
+      const gain = (raw / max) * weight;
+      const projected = earnedExact + gain;
+      const remAfter = Math.max(0, remainingWeight - weight);
+      const needAfter = Math.max(0, targetScore - projected);
+      out.textContent =
+        `+${gain.toFixed(2)} pts → Projected: ${projected.toFixed(2)}. Need ${needAfter.toFixed(2)} / ${remAfter} remaining.`;
+    });
+
+    evaluateAndRender();
+  </script>
+</body>
+</html>
