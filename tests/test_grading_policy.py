@@ -399,3 +399,37 @@ def test_policy_and_benchmark_endpoints_are_owner_only(make_app):
     a_after = alice.get("/api/dashboard").get_json()["courses"][0]
     assert a_after["components"][0]["name"] == "Quizzes" and a_after["earned_display"] == 90.0
     assert alice.get("/api/benchmark").get_json()["benchmark"]["rows"][0]["cohort_label"] == "Alice cohort"
+
+
+# ── Dropping a course ────────────────────────────────────────────────────
+
+
+def test_dropping_a_course_removes_only_that_course(make_app):
+    app = make_app()
+    client = _client(app)
+    _register(client, email="dropper@example.com")
+    _onboard(client)
+    dropped = _course(client, [{"name": "Quizzes", "rule_type": "best_n", "rule_param": 1, "expected_count": 2, "total_weight": 100}], code="DRP101").get_json()["course"]
+    kept = _course(client, [{"name": "Exam", "total_weight": 100}], code="KEP101").get_json()["course"]
+    _add(client, dropped["components"][0]["id"], "Q1", 7)
+    _add(client, kept["components"][0]["id"], "Exam", 8)
+    client.put(f"/api/courses/{dropped['id']}/grade-distribution", json={"cohort_label": "Past", "bands": BANDS})
+
+    other = _client(app)
+    _register(other, email="not-owner@example.com")
+    assert other.delete(f"/api/courses/{dropped['id']}").status_code == 404
+
+    assert client.delete(f"/api/courses/{dropped['id']}").status_code == 200
+    assert client.delete(f"/api/courses/{dropped['id']}").status_code == 404
+    courses = client.get("/api/dashboard").get_json()["courses"]
+    assert [c["code"] for c in courses] == ["KEP101"] and courses[0]["earned_display"] == 80.0
+
+    conn = get_connection(app.config["DB_CONFIG"])
+    try:
+        assert conn.execute("SELECT COUNT(*) AS n FROM components WHERE course_id = ?", (dropped["id"],)).fetchone()["n"] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) AS n FROM assessments WHERE component_id = ?", (dropped["components"][0]["id"],)
+        ).fetchone()["n"] == 0
+        assert conn.execute("SELECT COUNT(*) AS n FROM grade_distributions WHERE course_id = ?", (dropped["id"],)).fetchone()["n"] == 0
+    finally:
+        conn.close()

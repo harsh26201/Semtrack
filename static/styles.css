@@ -1621,3 +1621,157 @@ input[type="search"] {
     width: 100%;
   }
 }
+
+/* ── Course cards: hover "Drop" action and drop dialog ──────────────────── */
+
+.course-card-wrap {
+  position: relative;
+  display: flex;
+}
+
+.course-card-wrap > .course-card {
+  flex: 1;
+  min-width: 0;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+
+.course-card-wrap:hover > .course-card {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.course-drop-btn {
+  position: absolute;
+  top: -11px;
+  right: 14px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid #fecaca;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--danger);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(185, 28, 28, 0.12);
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.15s ease, background 0.15s, color 0.15s;
+}
+
+.course-drop-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.course-card-wrap:hover .course-drop-btn,
+.course-card-wrap:focus-within .course-drop-btn {
+  opacity: 1;
+  transform: translateY(-2px) scale(1);
+  pointer-events: auto;
+}
+
+.course-drop-btn:hover,
+.course-drop-btn:focus-visible {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  outline: none;
+}
+
+.course-drop-btn:focus-visible {
+  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.25);
+}
+
+/* Touch screens have no hover: keep the action visible. */
+@media (hover: none) {
+  .course-drop-btn {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+  border: 1px solid var(--danger);
+}
+
+.btn-danger:hover {
+  background: #991b1b;
+  border-color: #991b1b;
+}
+
+.btn-danger:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.drop-card {
+  max-width: 440px;
+  text-align: center;
+}
+
+.drop-card h3 {
+  margin: 10px 0 4px;
+  font-size: 1.12rem;
+}
+
+.drop-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.drop-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.drop-course-chip {
+  margin: 14px 0 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drop-course-chip small {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.drop-impact {
+  margin: 0 0 8px;
+  padding: 10px 14px 10px 30px;
+  text-align: left;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: #7f1d1d;
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+.drop-impact .drop-impact-head {
+  list-style: none;
+  margin-left: -16px;
+  font-weight: 700;
+}
+
+.drop-card .modal-footer {
+  justify-content: center;
+}

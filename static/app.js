@@ -242,6 +242,7 @@ function renderDashboard(summary) {
         : `<span class="badge badge-emerald">Complete</span>`;
 
       return `
+        <div class="course-card-wrap">
         <button type="button" class="course-card ${isSelected ? "active" : ""}" data-course-id="${c.id}">
           <div class="course-card-top">
             <span class="course-code">${escapeHtml(c.code)}</span>
@@ -260,9 +261,21 @@ function renderDashboard(summary) {
               : `<span>Grading policy not set up yet</span>`}
           </div>
         </button>
+        <button type="button" class="course-drop-btn" data-drop-course="${c.id}" aria-label="Drop ${escapeHtml(c.code)} ${escapeHtml(c.name)}" title="Drop this course">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+          <span>Drop</span>
+        </button>
+        </div>
       `;
     })
     .join("");
+
+  grid.querySelectorAll("[data-drop-course]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const course = state.courses.find((c) => c.id === Number(btn.dataset.dropCourse));
+      if (course) openDropCourseModal(course);
+    });
+  });
 
   grid.querySelectorAll("[data-course-id]").forEach((card) => {
     card.addEventListener("click", () => {
@@ -1245,18 +1258,9 @@ function bindEvents() {
     if (course) renderComponentsBreakdown(course);
   });
 
-  document.getElementById("btn-delete-course").addEventListener("click", async () => {
+  document.getElementById("btn-delete-course").addEventListener("click", () => {
     const course = selectedCourse();
-    if (!course) return;
-    if (!confirm(`Remove ${course.code} and all of its marks? This cannot be undone.`)) return;
-    try {
-      await api(`/api/courses/${course.id}`, { method: "DELETE" });
-      state.selectedCourseId = null;
-      await loadDashboard();
-      showToast(`Deleted ${course.name}.`);
-    } catch (err) {
-      showToast(err.message);
-    }
+    if (course) openDropCourseModal(course);
   });
 
   // Simulator controls
@@ -1886,6 +1890,61 @@ async function submitDistribution(e) {
   }
 }
 
+// ── Drop a course ────────────────────────────────────────────────────────
+
+function openDropCourseModal(course) {
+  state.dropCourseId = course.id;
+  const policy = course.policy || [];
+  const items = policy.reduce((n, p) => n + (p.item_count || 0), 0);
+  const graded = policy.reduce((n, p) => n + (p.graded_count || 0), 0);
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  document.getElementById("drop-title").textContent = `Drop ${course.code}?`;
+  document.getElementById("drop-course-code").textContent = course.code;
+  document.getElementById("drop-course-name").textContent = course.name;
+  document.getElementById("drop-course-meta").textContent = [
+    course.semester_no ? `Semester ${course.semester_no}` : null,
+    course.term,
+    course.credits ? `${course.credits} credits` : null,
+  ].filter(Boolean).join(" · ");
+  const impact = [];
+  if (graded) impact.push(`<li><strong>${plural(graded, "graded mark")}</strong> you've entered</li>`);
+  if (items - graded) impact.push(`<li>${plural(items - graded, "pending item")}</li>`);
+  if (policy.length) impact.push(`<li>Its grading policy (${plural(policy.length, "component")})</li>`);
+  if (course.comparison) impact.push(`<li>Saved historical grade slabs</li>`);
+  document.getElementById("drop-impact").innerHTML = impact.length
+    ? `<li class="drop-impact-head">This permanently deletes:</li>${impact.join("")}`
+    : `<li class="drop-impact-head">No marks or grading policy recorded yet, so nothing else is lost.</li>`;
+  document.getElementById("drop-error").classList.add("hidden");
+  const confirmBtn = document.getElementById("drop-confirm");
+  confirmBtn.disabled = false;
+  confirmBtn.textContent = `Drop ${course.code}`;
+  openModal("modal-drop-course");
+  document.getElementById("drop-cancel").focus(); // safe default for Enter
+}
+
+async function confirmDropCourse() {
+  const course = state.courses.find((c) => c.id === state.dropCourseId);
+  if (!course) return closeModal("modal-drop-course");
+  const btn = document.getElementById("drop-confirm");
+  const errEl = document.getElementById("drop-error");
+  btn.disabled = true;
+  btn.textContent = "Dropping…";
+  try {
+    await api(`/api/courses/${course.id}`, { method: "DELETE" });
+    closeModal("modal-drop-course");
+    if (state.selectedCourseId === course.id) state.selectedCourseId = null;
+    delete state.chartSelection[course.id];
+    state.simOverrides = {};
+    await loadDashboard();
+    showToast(`Dropped ${course.code}. Your other courses are unchanged.`);
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+    btn.disabled = false;
+    btn.textContent = `Drop ${course.code}`;
+  }
+}
+
 function closeAllModals() {
   document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.add("hidden"));
 }
@@ -1921,18 +1980,11 @@ function bindPlatformEvents() {
     const course = selectedCourse();
     if (course) openCourseModal(course, { mode: course.policy && course.policy.length ? "edit" : "setup" });
   });
-  document.getElementById("btn-setup-delete").addEventListener("click", async () => {
+  document.getElementById("btn-setup-delete").addEventListener("click", () => {
     const course = selectedCourse();
-    if (!course || !confirm(`Remove ${course.code} from this semester?`)) return;
-    try {
-      await api(`/api/courses/${course.id}`, { method: "DELETE" });
-      state.selectedCourseId = null;
-      await loadDashboard();
-      showToast(`Removed ${course.code}.`);
-    } catch (err) {
-      showToast(err.message);
-    }
+    if (course) openDropCourseModal(course);
   });
+  document.getElementById("drop-confirm").addEventListener("click", confirmDropCourse);
 
   document.getElementById("btn-move-course").addEventListener("click", async () => {
     const course = selectedCourse();

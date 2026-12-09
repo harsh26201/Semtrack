@@ -156,7 +156,7 @@
         <p id="setup-policy-error" class="form-error hidden"></p>
         <div class="empty-actions">
           <button type="button" id="btn-setup-policy" class="btn btn-primary">Set Up Grading</button>
-          <button type="button" id="btn-setup-delete" class="btn btn-danger-ghost">Remove Course</button>
+          <button type="button" id="btn-setup-delete" class="btn btn-danger-ghost">Drop Course</button>
         </div>
       </section>
 
@@ -240,7 +240,7 @@
             <button type="button" id="btn-edit-policy" class="btn btn-sm btn-outline">Edit Policy / Weights</button>
             <button type="button" id="btn-toggle-trail" class="btn btn-sm btn-outline">Show Calculation Trail</button>
             <button type="button" id="btn-move-course" class="btn btn-sm btn-outline">Move</button>
-            <button type="button" id="btn-delete-course" class="btn btn-sm btn-danger-ghost">Remove Course</button>
+            <button type="button" id="btn-delete-course" class="btn btn-sm btn-danger-ghost">Drop Course</button>
           </div>
         </div>
 
@@ -544,6 +544,29 @@
           <button type="submit" class="btn btn-primary">Save</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: DROP A COURSE -->
+  <div id="modal-drop-course" class="modal-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="drop-title" aria-describedby="drop-desc">
+    <div class="modal-card drop-card">
+      <div class="drop-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+      </div>
+      <h3 id="drop-title">Drop this course?</h3>
+      <p id="drop-desc" class="muted-text">Use this if you've dropped the course or added it by mistake.</p>
+      <div class="drop-course-chip">
+        <span class="course-code" id="drop-course-code"></span>
+        <strong id="drop-course-name"></strong>
+        <small id="drop-course-meta"></small>
+      </div>
+      <ul id="drop-impact" class="drop-impact"></ul>
+      <p class="form-hint">Your other courses and semesters aren't affected. This can't be undone.</p>
+      <p id="drop-error" class="form-error hidden" role="alert"></p>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="drop-cancel" data-close-modal="modal-drop-course">Keep course</button>
+        <button type="button" class="btn btn-danger" id="drop-confirm">Drop course</button>
+      </div>
     </div>
   </div>
 
